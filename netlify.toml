@@ -1,0 +1,11 @@
+[build]
+  command = "node production-renderer.cjs . client PRODUCTION-BROWSER.ADMITTED.json 8e37bcf20938daa12b8979b664ddf3095e90102101ee71afd0cdd31196446920 97dce16fee05d726e00ad182b319909128904e440215dbb9f84aeeaf57b3db3e public"
+  publish = "public"
+  functions = "empty-functions"
+[build.environment]
+  NODE_VERSION = "22"
+[build.processing]
+  skip_processing = true
+
+[context.deploy-preview.environment]
+  SECRETS_SCAN_SMART_DETECTION_OMIT_VALUES = "AIzaSyBTZOVjppINaVyYslRnAkC04EjJyMt40j8,AIzaSyDuQtIiyWmLSOYrjRwuxG7XBWBT4OCsHPc"
