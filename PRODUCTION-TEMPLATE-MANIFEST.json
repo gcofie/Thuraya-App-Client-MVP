@@ -49,8 +49,8 @@
     },
     {
       "path": "client/index.html",
-      "sha256": "8e48fb64a2591d6c9eccebf1a3961d6a6320ed52781eae4adcd89eb6189a21ae",
-      "bytes": 73080
+      "sha256": "434252b749ae523503c6208b1156776fcfc5b449aeff427975c666464e4dbf3f",
+      "bytes": 73087
     },
     {
       "path": "client/ordinary-bootstrap.js",
