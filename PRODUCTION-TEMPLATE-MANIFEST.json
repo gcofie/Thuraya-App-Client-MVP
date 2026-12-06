@@ -4,8 +4,8 @@
   "files": [
     {
       "path": "client/app.js",
-      "sha256": "d6def2ab2fca3a3f89265256df9c95bb2e46b6c23a4130dd737a016541e020bc",
-      "bytes": 285285
+      "sha256": "5fef28ea8429f5d722e0de08ad96ba02ac86f048f327892d3f3f07f2273d0086",
+      "bytes": 287900
     },
     {
       "path": "client/availability-effective-schedule.js",
@@ -19,8 +19,8 @@
     },
     {
       "path": "client/availability.js",
-      "sha256": "b517db60f054776f9f250f608dd9b30691fb732ce1d249779afecab14a0b391b",
-      "bytes": 36140
+      "sha256": "f9e34944b43afcd28ae74eb2940accfc5eba926c6db8d633b76386056153a7d3",
+      "bytes": 36193
     },
     {
       "path": "client/booking-transport.local.js",
@@ -44,13 +44,18 @@
     },
     {
       "path": "client/group-booking.js",
-      "sha256": "2ef049de3a41cc67f9d2603108ab51a96fe06fb5c74709f791ce017031e4ac15",
-      "bytes": 131256
+      "sha256": "8ddc32f62e02b3cdc0271def2a3558e5369326e7d7f0ffedadb6bad0c244546c",
+      "bytes": 131811
     },
     {
       "path": "client/index.html",
-      "sha256": "434252b749ae523503c6208b1156776fcfc5b449aeff427975c666464e4dbf3f",
-      "bytes": 73087
+      "sha256": "c815f5e934981c3ecfb18b34fb4f79c8c78411fc956163166494bd1e4cfe3012",
+      "bytes": 73135
+    },
+    {
+      "path": "client/menu-hierarchy.js",
+      "sha256": "068f029a81748ab64959ff03629b6a39ba91f1d9ce3e10d453738701d4a9f077",
+      "bytes": 10496
     },
     {
       "path": "client/ordinary-bootstrap.js",
@@ -64,13 +69,13 @@
     },
     {
       "path": "client/phase-9a-soft-login-gate.js",
-      "sha256": "b01d70d6cfce5c0a00e63eae22bfb7b4053e81a47e2a0d1d22c316b030f75b94",
-      "bytes": 13318
+      "sha256": "dce0646d7f0123917afe113a98eae26f888cdfb594474edd15c9dd793ea6ad49",
+      "bytes": 10885
     },
     {
       "path": "client/phase-9b-email-password-auth.js",
-      "sha256": "535139f0b71938017156cd43b64579f4c58e71844b46a0236ba69d2b79889262",
-      "bytes": 13105
+      "sha256": "0c16402ee435e90eefbe1d2d039369877de3dfc9bda28e8f78ed33b19b7f84d6",
+      "bytes": 10699
     },
     {
       "path": "client/released-schedule-v2-compat.js",

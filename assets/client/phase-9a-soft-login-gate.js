@@ -5,7 +5,7 @@
 // - Let visitors browse and build bookings freely
 // - At confirmation, gently encourage Google sign-in
 // - Still allow guest booking
-// - For signed-in users, require name + phone profile before booking
+// - For signed-in users, require a complete saved profile before booking
 // ============================================================
 
 (function () {
@@ -45,18 +45,6 @@
         target.classList.add("active");
       }
     }
-  }
-
-  function p9CleanPhone(value) {
-    return String(value || "").replace(/\D/g, "");
-  }
-
-  function p9ProfileComplete(profile) {
-    if (!profile) return false;
-    const name = String(profile.name || profile.fullName || profile.Forename || "").trim();
-    const phone = p9CleanPhone(profile.phone || profile.Tel_Number || profile.tel || "");
-    const dob = String(profile.dob || profile.Date_Of_Birth || profile.dateOfBirth || "").trim();
-    return !!name && phone.length === 10 && !!dob;
   }
 
   function p9FillProfileForm(user, profile = {}) {
@@ -165,59 +153,22 @@
     };
   }
 
-  async function p9SignedProfileReady() {
-    const user = p9CurrentUser();
+  async function p9SignedProfileReady(user) {
     const db = p9Db();
     if (!user || !user.email || !db) return false;
 
-    const email = user.email.toLowerCase();
-    const ref = db.collection("Client_Users").doc(email);
-    const snap = await ref.get();
-
-    if (!snap.exists) {
-      await ref.set(
-        {
-          name: user.displayName || "",
-          email,
-          authProvider: "google",
-          dob: "",
-          profileComplete: false,
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-      p9FillProfileForm(user, { email, name: user.displayName || "" });
-      p9GoTo("screen-profile");
-      p9Toast("Please add your phone number and date of birth before confirming your booking.", "info");
-      return false;
-    }
-
-    const profile = snap.data() || {};
-    if (!p9ProfileComplete(profile)) {
-      await ref.set(
-        {
-          authProvider: "google",
-          profileComplete: false,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-      p9FillProfileForm(user, profile);
+    try {
+      const snap = await db.collection("Client_Users").doc(user.email.toLowerCase()).get();
+      if (p9CurrentUser() !== user) return false;
+      const {data, complete} = window.bk_signedClientProfile(snap.data() || {});
+      if (snap.exists && complete) return true;
+      p9FillProfileForm(user, data);
       p9GoTo("screen-profile");
       p9Toast("Please add your name, phone number and date of birth before confirming your booking.", "info");
-      return false;
+    } catch (error) {
+      if (p9CurrentUser() === user) p9Toast("Could not verify your profile. Please try again.", "error");
     }
-
-    await ref.set(
-      {
-        authProvider: "google",
-        profileComplete: true,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
-    return true;
+    return false;
   }
 
   function p9PatchSoloBooking() {
@@ -233,13 +184,13 @@
       if (!user && !P9.soloGuestAccepted) {
         return p9ShowGuestGate({
           isGroup: false,
-          onContinue: () => originalConfirm.apply(this, arguments),
+          onContinue: () => window.bk_confirmBooking.apply(this, arguments),
         });
       }
 
       // Signed-in client: require completed profile before final booking write.
       if (user) {
-        const ready = await p9SignedProfileReady();
+        const ready = await p9SignedProfileReady(user);
         if (!ready) return;
       }
 
@@ -259,54 +210,16 @@
       if (!user && !P9.groupGuestAccepted) {
         return p9ShowGuestGate({
           isGroup: true,
-          onContinue: () => originalGroupConfirm.apply(this, arguments),
+          onContinue: () => window.grp_confirmBooking.apply(this, arguments),
         });
       }
 
       if (user) {
-        const ready = await p9SignedProfileReady();
+        const ready = await p9SignedProfileReady(user);
         if (!ready) return;
       }
 
       return originalGroupConfirm.apply(this, arguments);
-    };
-  }
-
-  function p9PatchSaveProfileMetadata() {
-    if (window.__p9SaveProfilePatched || typeof window.saveProfile !== "function") return;
-    window.__p9SaveProfilePatched = true;
-
-    const originalSaveProfile = window.saveProfile;
-
-    window.saveProfile = async function () {
-      const result = await originalSaveProfile.apply(this, arguments);
-
-      try {
-        const user = p9CurrentUser();
-        const db = p9Db();
-        if (user?.email && db) {
-          const email = user.email.toLowerCase();
-          const phone = p9CleanPhone(document.getElementById("prof_phone")?.value || "");
-          const name = String(document.getElementById("prof_name")?.value || "").trim();
-          const dob = String(document.getElementById("prof_dob")?.value || "").trim();
-          await db.collection("Client_Users").doc(email).set(
-            {
-              name,
-              phone,
-              dob,
-              email,
-              authProvider: "google",
-              profileComplete: !!name && phone.length === 10 && !!dob,
-              updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-        }
-      } catch (e) {
-        console.warn("Phase 9A profile metadata update skipped:", e);
-      }
-
-      return result;
     };
   }
 
@@ -339,7 +252,6 @@
     P9.initRuns += 1;
     p9PatchSoloBooking();
     p9PatchGroupBooking();
-    p9PatchSaveProfileMetadata();
     p9AddSoftNudges();
   }
 

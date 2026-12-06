@@ -551,7 +551,13 @@ window.grp_nextPerson = function() {
 };
 
 // ── Date / slots / split planner ──────────────────────────────
+function grp_hasBookableSelections() {
+    return grp_members.length > 0 && grp_members.every(member =>
+        !window.ThurayaMenuHierarchy.validateSelection(member.selectedServices || [],window.bk_menuServices || []));
+}
+
 window.grp_goToDateTime = function() {
+    if (!grp_hasBookableSelections()) { toast('Review compatible services and duration for each group member.', 'warning'); return; }
     const dateEl = document.getElementById('grp_date');
     if (dateEl) { dateEl.min = grp_todayString(); dateEl.value = ''; }
     const slotsContainer = document.getElementById('grp_slotsContainer');
@@ -928,6 +934,12 @@ window.grp_generateSlots = async function() {
     const confirmBtn = document.getElementById('grp_toConfirmBtn');
 
     if (!dateStr || !container || !grid) return;
+    if (!grp_hasBookableSelections()) {
+        if (confirmBtn) confirmBtn.disabled = true;
+        container.style.display = 'block';
+        grid.textContent = 'Review compatible services for each group member before choosing a time.';
+        return;
+    }
 
     if (dateStr < grp_todayString()) {
         container.style.display = 'block';
@@ -1472,7 +1484,7 @@ window.grp_startSplitPlanner = function(dateStr, split) {
         try {
             return Array.isArray(grp_members)
                 && grp_members.length > 0
-                && grp_members.every(m => Array.isArray(m.selectedServices) && m.selectedServices.length > 0);
+                && grp_hasBookableSelections();
         } catch (e) {
             return false;
         }

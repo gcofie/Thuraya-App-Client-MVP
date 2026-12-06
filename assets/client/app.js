@@ -985,6 +985,25 @@ window.thClientServiceSnapshotTotals = function thClientServiceSnapshotTotals(se
 
 // ── Init & Auth ───────────────────────────────────────────
 
+function bk_signedClientProfile(profile) {
+    const name = String(profile.name || profile.fullName ||
+        [profile.Forename, profile.Surname].filter(Boolean).join(' ')).trim();
+    const dob = profile.dob || profile.Date_Of_Birth || profile.dateOfBirth || '';
+    const phone = window.bkPhonePrimaryFromClientData({...profile, phone: profile.phone || profile.tel});
+    return {
+        data: {...profile, ...(phone.valid ? window.bkPhonePrimaryFields(phone) : {}), name, dob},
+        complete: !!name && phone.valid && !!String(dob).trim()
+    };
+}
+
+async function bk_profileAuthProvider(user) {
+    const {signInProvider} = await user.getIdTokenResult();
+    if (auth.currentUser !== user) throw Error('Sign-in changed. Please try again.');
+    if (signInProvider === 'google.com') return 'google';
+    if (signInProvider === 'password') return 'password';
+    throw Error('Please sign in with Google or email before saving your profile.');
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const dateEl = document.getElementById('bk_date');
     if (dateEl) { dateEl.min = todayStr; dateEl.value = dateEl.value && dateEl.value < todayStr ? todayStr : dateEl.value; }
@@ -993,27 +1012,21 @@ document.addEventListener('DOMContentLoaded', () => {
     loadMenu();
 
     auth.onAuthStateChanged(async user => {
-        if (user) {
+        if (user?.email) {
             bk_currentUser = user;
+            bk_clientProfile = null;
+            bk_isGuest = false;
             try {
                 const doc = await db.collection('Client_Users').doc(user.email.toLowerCase()).get();
+                if (auth.currentUser !== user) return;
                 if (doc.exists) {
-                    bk_clientProfile = window.bkPhoneHydrateClientProfile
-                        ? window.bkPhoneHydrateClientProfile(doc.data() || {})
-                        : (doc.data() || {});
-
-                    const profilePhone = window.bkPhonePrimaryFromClientData
-                        ? window.bkPhonePrimaryFromClientData(bk_clientProfile)
-                        : null;
-                    const cleanPhone = profilePhone?.legacyPhone || String(bk_clientProfile.phone || bk_clientProfile.Tel_Number || '').replace(/\D/g, '');
-                    const hasProfileName = !!String(bk_clientProfile.name || user.displayName || '').trim();
-                    const hasProfileDob = !!String(bk_clientProfile.dob || bk_clientProfile.Date_Of_Birth || '').trim();
-                    const profileComplete = hasProfileName && !!cleanPhone && (!profilePhone || profilePhone.valid) && hasProfileDob;
+                    const {data, complete} = bk_signedClientProfile(doc.data() || {});
+                    bk_clientProfile = data;
 
                     loadTechs();
                     bk_afterClientEntry();
 
-                    if (!profileComplete) {
+                    if (!complete) {
                         const nameEl = document.getElementById('prof_name');
                         const phoneEl = document.getElementById('prof_phone');
                         const emailEl = document.getElementById('prof_email');
@@ -1043,7 +1056,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     goToStep('screen-profile');
                 }
             } catch (e) {
-                toast('Could not load your profile. Please try again.', 'error');
+                if (auth.currentUser === user) toast('Could not load your profile. Please try again.', 'error');
             }
         } else {
             bk_currentUser   = null;
@@ -1133,13 +1146,15 @@ async function saveGuestProfile() {
 
 async function saveProfile() {
     const btn    = document.getElementById('btnSaveProfile');
+    if (btn.disabled) return;
+    const user   = auth.currentUser;
+    const email  = user?.email?.toLowerCase();
+    if (!email) { toast('Please sign in before saving your profile.', 'warning'); return; }
     const name   = document.getElementById('prof_name').value.trim();
     const phoneInfo = window.bkPhoneReadPrimary ? window.bkPhoneReadPrimary('prof') : null;
     const phone  = phoneInfo?.legacyPhone || document.getElementById('prof_phone').value.replace(/\D/g, '');
     const gender = document.getElementById('prof_gender').value;
     const dob    = document.getElementById('prof_dob')?.value || '';
-    const email  = bk_currentUser?.email?.toLowerCase() || '';
-
     if (!name) { toast('Please enter your full name.', 'warning'); return; }
     if (!phoneInfo || !phoneInfo.valid || !phone) { toast(phoneInfo?.error || 'Please enter a valid phone number.', 'warning'); return; }
     if (!dob) { toast('Please enter your date of birth.', 'warning'); return; }
@@ -1152,26 +1167,36 @@ async function saveProfile() {
             return;
         }
 
+        const authProvider = await bk_profileAuthProvider(user);
+        const profileRef = db.collection('Client_Users').doc(email);
+        const existing = (await profileRef.get()).data() || {};
+        if (auth.currentUser !== user) return;
+        const fields = firebase.firestore.FieldValue;
         const profile = {
             name,
             gender,
             dob,
             email,
             ...(window.bkPhonePrimaryFields ? window.bkPhonePrimaryFields(phoneInfo) : { phone }),
+            authProvider,
             profileComplete: true,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            updatedAt: fields.serverTimestamp(),
+            ...(existing.createdAt == null ? {createdAt: fields.serverTimestamp()} : {})
         };
-        await db.collection('Client_Users').doc(email).set(profile, { merge: true });
-        await db.collection('Clients').doc(phone).set({
+        const batch = db.batch();
+        batch.set(profileRef, profile, { merge: true });
+        batch.set(db.collection('Clients').doc(phone), {
             Forename:    name.split(' ')[0] || name,
             Surname:     name.split(' ').slice(1).join(' ') || '',
             ...(window.bkPhonePrimaryMasterFields ? window.bkPhonePrimaryMasterFields(phoneInfo) : { Tel_Number: phone }),
             Email:       email,
             Gender:      gender,
             Date_Of_Birth: dob,
-            Last_Updated: firebase.firestore.FieldValue.serverTimestamp()
+            Last_Updated: fields.serverTimestamp()
         }, { merge: true });
-        bk_clientProfile = profile;
+        await batch.commit();
+        if (auth.currentUser !== user) return;
+        bk_clientProfile = {...existing, ...profile};
         loadTechs();
         bk_afterClientEntry();
         // -- EDIT 3: new users go to mode select after profile save --
@@ -1292,7 +1317,8 @@ function bk_menuIsActive(data = {}) {
     }
 
     const st = String(bk_menuField(data, ['status', 'Status'], 'active')).trim().toLowerCase();
-    return !['inactive', 'disabled', 'off', 'false', 'no', '0', 'archived', 'deleted'].includes(st);
+    return !['inactive', 'disabled', 'off', 'false', 'no', '0', 'archived', 'deleted'].includes(st) &&
+        window.ThurayaMenuHierarchy.available(data);
 }
 
 function bk_cleanMenuLabel(value, fallback = '') {
@@ -2385,6 +2411,7 @@ function th_livePriority(dept, title, fallback = 999999) {
 }
 
 function th_liveSortGroups(dept, a, b) {
+    if (a.configured || b.configured) return th_v2GroupOrder(a) - th_v2GroupOrder(b) || th_v2TieBreak(a.title,b.title);
     const ap = th_livePriority(dept, a.title, th_v2GroupOrder(a));
     const bp = th_livePriority(dept, b.title, th_v2GroupOrder(b));
     return ap - bp || th_v2GroupOrder(a) - th_v2GroupOrder(b) || th_v2TieBreak(a.title, b.title);
@@ -2505,6 +2532,8 @@ window.bk_setMenuExperience = function(mode) {
 };
 // Display labels from the Hand/Foot menu references. Published data is left intact.
 function treatmentHouse(service, department) {
+    const path = window.ThurayaMenuHierarchy.placement(service,department);
+    if (path) return window.ThurayaMenuHierarchy.houseLabel(department,path.house);
     const group=String(service.ritualGroup||service.mainCategory||'').trim().toLowerCase();
     const category=String(service.category||service.subCategory||'').trim().toLowerCase();
     const canvas=['design canvas','polish & finish','editorial nail art','couture nail art','embellishment drawers'];
@@ -2517,7 +2546,8 @@ function treatmentHouse(service, department) {
     return 'Published treatments · House unassigned';
 }
 function thRenderTreatmentHouses(groups,department,renderGroup){
-    const houses=new Map();let index=0;
+    const hierarchy = window.ThurayaMenuHierarchy;
+    const houses=new Map([1,2,3].map(i=>[hierarchy.houseLabel(department,i),[]]));let index=0;
     for(const group of groups){
         const split=new Map();
         for(const [key,sub] of group.subGroups){
@@ -2534,7 +2564,8 @@ function thRenderTreatmentHouses(groups,department,renderGroup){
             houses.get(house).push(copy);
         }
     }
-    return [...houses].map(([house,entries])=>`<section aria-label="${house}"><h4>${house}</h4>${entries.map(entry=>renderGroup(entry,index++)).join('')}</section>`).join('');
+    return [...houses].map(([house,entries])=>`<section aria-label="${house}"><h4>${house}</h4>${entries.length ?
+        entries.map(entry=>renderGroup(entry,index++)).join('') : '<p>No treatments are placed here.</p>'}</section>`).join('');
 }
 window.thRenderTreatmentHouses=thRenderTreatmentHouses;
 function th_v2BuildHierarchy(dept, stage = null, selected = bk_selectedServices, catalogue = bk_menuServices) {
@@ -2545,27 +2576,30 @@ function th_v2BuildHierarchy(dept, stage = null, selected = bk_selectedServices,
         if (stage && bk_curateStage(s,selected,catalogue)!==stage) return;
         if (!th_v2ServiceDeptMatches(s, dept)) return;
 
-        const main = th_v2Text(s.mainCategory || s.ritualGroup || s.category || 'Services', 'Services');
+        const path = window.ThurayaMenuHierarchy.placement(s, dept);
+        const main = path?.department || th_v2Text(s.mainCategory || s.ritualGroup || s.category || 'Services', 'Services');
         const mainDesc = th_v2Text(s.mainCategoryDescription || s.ritualGroupDescription || '');
         const subRaw = th_v2Text(s.subCategory || s.category || s.serviceType || '');
-        const sub = (!subRaw || subRaw.toLowerCase() === main.toLowerCase()) ? 'Services' : subRaw;
+        const sub = path?.collection || ((!subRaw || subRaw.toLowerCase() === main.toLowerCase()) ? 'Services' : subRaw);
         const subDesc = th_v2Text(s.categoryDescription || s.subCategoryDescription || s.serviceTypeDescription || '');
-        const order = th_v2SortValue(s.sortOrder ?? s.order);
+        const order = path?.departmentOrder ?? th_v2SortValue(s.sortOrder ?? s.order);
 
-        if (!groups.has(main)) {
-            groups.set(main, { title: main, desc: mainDesc, order, count: 0, subGroups: new Map() });
+        const groupKey = path ? 'configured:' + path.house + ':' + main : 'legacy:' + main;
+        if (!groups.has(groupKey)) {
+            groups.set(groupKey, { title: main, desc: mainDesc, order, configured:!!path, count: 0, subGroups: new Map() });
         }
-        const g = groups.get(main);
+        const g = groups.get(groupKey);
         if (!g.desc && mainDesc) g.desc = mainDesc;
         g.order = Math.min(g.order, order);
         g.count += 1;
 
+        const collectionOrder = path?.collectionOrder ?? order;
         if (!g.subGroups.has(sub)) {
-            g.subGroups.set(sub, { title: sub, desc: subDesc, order, items: [] });
+            g.subGroups.set(sub, { title: sub, desc: subDesc, order:collectionOrder, items: [] });
         }
         const sg = g.subGroups.get(sub);
         if (!sg.desc && subDesc) sg.desc = subDesc;
-        sg.order = Math.min(sg.order, order);
+        sg.order = Math.min(sg.order, collectionOrder);
         sg.items.push(s);
     });
 
@@ -3858,6 +3892,10 @@ async function bk_submitTrustedReviewedBooking(request, validateNewBooking){
         if(pending?.attempted&&pending.payload!==payload)throw Error('An earlier booking is unresolved. Check the original request.');
         if(!pending||pending.payload!==payload){
             await validateNewBooking();
+            for (const member of request.members) {
+                const verdict = window.ThurayaMenuHierarchy.validateSelection(member.services,bk_menuServices);
+                if (verdict) throw Error(verdict);
+            }
             const reply=await api.quote({...request,channel:'client'});
             if(scope!==api.sessionScope())throw Error('Booking session changed.');
             if(!reply?.priceQuote?.menuSourceVersions||reply.financials?.length!==request.members.length||
@@ -4586,6 +4624,11 @@ window.bk_prepareAccountProfileEdit = function() {
 
 window.bk_saveAccountProfile = async function() {
     const btn = document.getElementById('btnSaveAccountProfile');
+    if (btn.disabled) return;
+    const user = auth.currentUser;
+    const email = user?.email?.toLowerCase() || '';
+    const guest = !user && bk_isGuest && bk_clientProfile;
+    if (!email && !guest) { toast('Please sign in before saving your profile.', 'warning'); return; }
     const name = (document.getElementById('acct_name')?.value || '').trim();
     const phoneInfo = window.bkPhoneReadPrimary ? window.bkPhoneReadPrimary('acct') : null;
     const phone = phoneInfo?.legacyPhone || (document.getElementById('acct_phone')?.value || '').replace(/\D/g, '');
@@ -4593,7 +4636,6 @@ window.bk_saveAccountProfile = async function() {
     const secondaryPhone = altPhoneInfo?.hasValue ? altPhoneInfo.legacyPhone : '';
     const dob = document.getElementById('acct_dob')?.value || '';
     const gender = document.getElementById('acct_gender')?.value || '';
-    const email = (bk_currentUser?.email || bk_clientProfile?.email || '').toLowerCase();
 
     if (!name) { toast('Please enter your full name.', 'warning'); return; }
     if (!phoneInfo || !phoneInfo.valid || !phone) { toast(phoneInfo?.error || 'Please enter a valid primary phone number.', 'warning'); return; }
@@ -4610,37 +4652,43 @@ window.bk_saveAccountProfile = async function() {
             return;
         }
 
+        const authProvider = email ? await bk_profileAuthProvider(user) : null;
+        if (auth.currentUser !== user) return;
+        const fields = firebase.firestore.FieldValue;
         const primaryFields = window.bkPhonePrimaryFields ? window.bkPhonePrimaryFields(phoneInfo) : { phone };
         const altProfileFields = window.bkPhoneAlternativeProfileFields ? window.bkPhoneAlternativeProfileFields(altPhoneInfo) : { secondaryPhone };
         const altFirestoreFields = window.bkPhoneAlternativeFirestoreFields ? window.bkPhoneAlternativeFirestoreFields(altPhoneInfo) : { Secondary_Phone: secondaryPhone };
         const profileUpdate = {
-            ...(bk_clientProfile || {}),
             name,
             gender,
             dob,
-            email: email || (bk_clientProfile?.email || ''),
+            email,
             ...primaryFields,
             ...altProfileFields,
+            ...(authProvider ? {authProvider} : {}),
             profileComplete: true,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            updatedAt: fields.serverTimestamp()
         };
 
+        const batch = db.batch();
         if (email) {
-            await db.collection('Client_Users').doc(email).set(profileUpdate, { merge: true });
+            batch.set(db.collection('Client_Users').doc(email), profileUpdate, { merge: true });
         }
 
-        await db.collection('Clients').doc(phone).set({
+        batch.set(db.collection('Clients').doc(phone), {
             Forename: name.split(' ')[0] || name,
             Surname: name.split(' ').slice(1).join(' ') || '',
             ...(window.bkPhonePrimaryMasterFields ? window.bkPhonePrimaryMasterFields(phoneInfo) : { Tel_Number: phone }),
             ...altFirestoreFields,
-            Email: email || '',
+            Email: email,
             Gender: gender,
             Date_Of_Birth: dob,
-            Last_Updated: firebase.firestore.FieldValue.serverTimestamp()
+            Last_Updated: fields.serverTimestamp()
         }, { merge: true });
 
-        bk_clientProfile = profileUpdate;
+        await batch.commit();
+        if (auth.currentUser !== user) return;
+        bk_clientProfile = {...bk_clientProfile, ...profileUpdate};
         bk_syncAccountSummary();
         toast('Profile updated successfully.', 'success');
         goToStep('screen-account-profile');
@@ -5599,11 +5647,12 @@ window.thurayaEngagementAction = window.thurayaEngagementAction || function(acti
             return;
         }
 
-        let serviceCount = 0;
-        try { serviceCount = (window.bk_selectedServices || bk_selectedServices || []).length; } catch(e) { serviceCount = 0; }
+        const selection = window.bk_selectedServices || bk_selectedServices || [];
+        let serviceCount = selection.length;
+        if (serviceCount && window.ThurayaMenuHierarchy.validateSelection(selection,bk_menuServices)) serviceCount = 0;
         if (!serviceCount) {
             container.style.display = 'none';
-            try { toast('Select at least one service first.', 'warning'); } catch(e) {}
+            try { toast('Choose compatible services with a positive booking duration.', 'warning'); } catch(e) {}
             return;
         }
 

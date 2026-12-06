@@ -88,54 +88,40 @@ function av_defaultSchedule() {
 }
 
 function av_bookingWindowFromSettings(data) {
+    const policy = window.ThurayaAvailabilitySchedulePolicy;
     const start = data?.bookingWindowStartTime || '';
     const end = data?.bookingWindowEndTime || '';
-    const startMins = start ? av_toMins(start) : 0;
-    const endMins = end ? av_toMins(end) : 24 * 60;
-    if (startMins >= endMins) return { startMins: 0, endMins: 24 * 60 };
+    const startMins = start ? policy.minutes(start) : 0;
+    const endMins = end ? policy.minutes(end) : 24 * 60;
+    if (!Number.isInteger(startMins) || !Number.isInteger(endMins) || startMins >= endMins) {
+        throw new Error('Booking window could not be verified.');
+    }
     return { startMins, endMins };
 }
 
-function av_scheduleRecordsFromData(data) {
-    return window.ThurayaAvailabilitySchedulePolicy.records(data);
-}
-
-function av_resolveScheduleFromRecords(records, dateStr) {
-    return window.ThurayaAvailabilitySchedulePolicy.resolve(records, dateStr);
-}
-
-function av_resolveScheduleFromData(data, dateStr) {
-    return av_resolveScheduleFromRecords(av_scheduleRecordsFromData(data), dateStr);
-}
-
-async function av_scheduleHistoryRecords(email) {
-    try {
-        const snap = await db.collection('Staff_Schedules').doc(email)
-            .collection('history')
-            .orderBy('savedAt', 'desc')
-            .limit(60)
-            .get({ source: 'server' });
-        return snap.docs.flatMap(doc => av_scheduleRecordsFromData(doc.data() || {}));
-    } catch(e) {
-        console.warn('Availability: schedule history unavailable for', email, e);
-        throw new Error('Working schedule could not be verified. Please try again.');
-    }
-}
-
-async function av_buildScheduleMapForDate(schedSnap, techEmails, dateStr) {
-    if(schedSnap.metadata?.fromCache || schedSnap.metadata?.hasPendingWrites)throw new Error('Fresh working schedules could not be verified.');
-    const current={};schedSnap.forEach(doc=>{current[doc.id]=doc.data()||{};});
-    const selector=window.ThurayaEffectiveSchedule.create({legacy:window.ThurayaAvailabilitySchedulePolicy,v2:window.ThurayaSchedulePolicy});
-    const result={};
-    for(const email of [...new Set(techEmails||[])]){
-        const ref=db.collection('Staff_Schedules').doc(email);
-        const [history,versions]=await Promise.all([ref.collection('history').limit(1001).get({source:'server'}),ref.collection('versions').limit(1001).get({source:'server'})]);
-        if([history,versions].some(snap=>snap.metadata?.fromCache||snap.metadata?.hasPendingWrites||snap.size>1000))throw new Error('Complete fresh working schedules could not be verified.');
-        const data=current[email]||null,legacy=window.ThurayaAvailabilitySchedulePolicy;
-        const legacyRows=[...legacy.records(data?.workingDays||data?.scheduleSegments?data:null),...history.docs.flatMap(doc=>legacy.records(doc.data(),1))];
-        result[email]=selector.resolve({root:data,legacyRows,versions:versions.docs.map(doc=>({...doc.data(),versionId:doc.id}))},dateStr,email);
-    }
-    return result;
+async function av_buildScheduleMapForDate(techEmails, dateStr) {
+    const legacy = window.ThurayaAvailabilitySchedulePolicy;
+    const effective = window.ThurayaEffectiveSchedule.create({ legacy, v2: window.ThurayaSchedulePolicy });
+    const entries = await Promise.all([...new Set(techEmails)].map(async email => {
+        const ref = db.collection('Staff_Schedules').doc(email);
+        const [current, history, versions] = await Promise.all([
+            ref.get({ source: 'server' }),
+            ref.collection('history').limit(1001).get({ source: 'server' }),
+            ref.collection('versions').limit(1001).get({ source: 'server' })
+        ]);
+        if ([current, history, versions].some(snap => snap.metadata?.fromCache ||
+            snap.metadata?.hasPendingWrites || snap.size > 1000)) {
+            throw new Error('Complete fresh working schedules could not be verified.');
+        }
+        const root = current.exists ? current.data() : null;
+        const legacyRows = [
+            ...legacy.records(root?.workingDays || root?.scheduleSegments ? root : null),
+            ...history.docs.flatMap(doc => legacy.records(doc.data(), 1))
+        ];
+        const versionRows = versions.docs.map(doc => ({ ...doc.data(), versionId: doc.id }));
+        return [email, effective.resolve({ root, legacyRows, versions: versionRows }, dateStr, email)];
+    }));
+    return Object.fromEntries(entries);
 }
 
 
@@ -303,19 +289,20 @@ async function av_getSlotMap(dateStr, techEmails, totalMins) {
     techEmails = (techEmails || []).filter(Boolean);
     totalMins = parseInt(totalMins || 0, 10);
 
-    const dayAbbr  = av_dayAbbr(dateStr);
-    const isToday  = dateStr === av_todayStr();
+    const today = av_todayStr();
+    if (dateStr < today) return {};
+    const isToday = dateStr === today;
     const nowMins  = isToday ? av_currentMins() + AV_SAME_DAY_SLOT_LEAD_MINS : -1;
 
     // ── Fetch all 4 layers in parallel ───────────────────────
-    const [blockSnap, schedSnap, leaveSnap, apptSnap, opsSnap] = await Promise.all([
+    const [blockSnap, scheduleMap, leaveSnap, apptSnap, opsSnap] = await Promise.all([
         // Layer 0: fetch ALL calendar blocks and filter client-side.
         // This supports full_day, time_range, tech_specific and date_range blocks.
         // Calendar_Blocks is expected to be small; this avoids missing date_range records.
         db.collection('Calendar_Blocks').get({ source: 'server' }),
 
-        // Layer 1: fetch ALL schedules — tiny collection, no index needed
-        db.collection('Staff_Schedules').get({ source: 'server' }),
+        // Layer 1: resolve each candidate's current effective schedule.
+        av_buildScheduleMapForDate(techEmails, dateStr),
 
         // Layer 2: approved leave — single where, filter dates client-side
         db.collection('Staff_Leave')
@@ -365,9 +352,14 @@ async function av_getSlotMap(dateStr, techEmails, totalMins) {
     if (fullDayBlock) return {};
 
     // ── Build schedule map: techEmail → { startMins, endMins, worksToday } ──
-    const scheduleMap = await av_buildScheduleMapForDate(schedSnap, techEmails, dateStr);
-    if(!opsSnap?.exists)throw Error('Booking policy unavailable');
-    const settings=opsSnap.data(),prep=settings.applyPrepTimeToAvailability===false?0:Number(settings.prepTimeMinutes??10);if(!Number.isInteger(prep)||prep<0)throw Error('Booking policy invalid');
+    if (!opsSnap.exists || opsSnap.metadata?.fromCache || opsSnap.metadata?.hasPendingWrites) {
+        throw new Error('Current booking policy could not be verified.');
+    }
+    const settings = opsSnap.data();
+    const prepMins = settings.applyPrepTimeToAvailability === false ? 0 : Number(settings.prepTimeMinutes ?? 10);
+    if (!Number.isInteger(prepMins) || prepMins < 0 || prepMins > 1440) {
+        throw new Error('Booking preparation time could not be verified.');
+    }
     const bookingWindow = av_bookingWindowFromSettings(settings);
 
     // Missing schedules cannot establish availability.
@@ -407,7 +399,7 @@ async function av_getSlotMap(dateStr, techEmails, totalMins) {
         if (!busyMap[email]) busyMap[email] = [];
         busyMap[email].push({
             start: startMins,
-            end:   startMins + duration + prep
+            end:   startMins + duration + prepMins
         });
     });
 
@@ -426,31 +418,19 @@ async function av_getSlotMap(dateStr, techEmails, totalMins) {
         // Layer 0a: skip if tech is blocked all day
         if (techBlocked.has(email)) return;
 
-        const busy      = busyMap[email] || [];
-        const openTime  = Math.max(sched.startMins, bookingWindow.startMins);
-        const closeTime = Math.min(sched.endMins, bookingWindow.endMins);
-        if (openTime >= closeTime) return;
-
-        for (let t = openTime; t + totalMins + prep <= closeTime; t += 30) {
-            // Skip past slots for today
-            if (isToday && t <= nowMins) continue;
-
-            if(!window.ThurayaAvailabilitySchedulePolicy.check(sched,dateStr,`${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`,totalMins+prep).ok)continue;
-            const slotEnd = t + totalMins + prep;
-
-            // Layer 0b: skip if any time range block covers this slot
-            const blockedByTimeRange = timeBlocks.some(b => {
-                const appliesToTech = b.techEmail === '' || b.techEmail === email;
-                const overlaps      = slotEnd > b.startMins && t < b.endMins;
-                return appliesToTech && overlaps;
-            });
-            if (blockedByTimeRange) continue;
-
-            // Layer 3: check no appointment conflict
-            const free = busy.every(b => slotEnd <= b.start || t >= b.end);
-            if (free) {
+        const busy = busyMap[email] || [];
+        const periods = sched.periods || [{ startMins: sched.startMins, endMins: sched.endMins }];
+        for (const period of periods) {
+            const openTime = Math.max(period.startMins, bookingWindow.startMins);
+            const closeTime = Math.min(period.endMins, bookingWindow.endMins);
+            for (let t = openTime; t + totalMins + prepMins <= closeTime; t += 30) {
+                if (isToday && t <= nowMins) continue;
+                const slotEnd = t + totalMins + prepMins;
+                const blockedByTimeRange = timeBlocks.some(b =>
+                    (b.techEmail === '' || b.techEmail === email) && slotEnd > b.startMins && t < b.endMins);
+                if (blockedByTimeRange || busy.some(b => slotEnd > b.start && t < b.end)) continue;
                 if (!slotMap[t]) slotMap[t] = [];
-                slotMap[t].push(email);
+                if (!slotMap[t].includes(email)) slotMap[t].push(email);
             }
         }
     });
@@ -553,9 +533,9 @@ window.bk_generateSlots = async function() {
     }
 
     const totalMins = bk_selectedServices.reduce((s, x) => s + (x.dur * (x.qty || 1)), 0);
-    if (totalMins === 0) {
+    if (window.ThurayaMenuHierarchy.validateSelection(bk_selectedServices,bk_menuServices)) {
         container.style.display = 'none';
-        toast('Select at least one service first.', 'warning');
+        toast('Review treatment compatibility, duration and prices before choosing a time.', 'warning');
         return;
     }
 
@@ -651,10 +631,12 @@ window.grp_generateSlots = async function() {
             return;
         }
 
-        // Each member needs their own duration window
-        const memberDurations = grp_members.map(m =>
-            (m.selectedServices || []).reduce((sum, s) => sum + (s.dur * (s.qty || 1)), 0) || 60
-        );
+        if (!grp_hasBookableSelections()) {
+            grid.textContent = 'Review treatment compatibility, duration and prices for each member.';
+            return;
+        }
+        // Keep the booking window policy and use the longest actual member duration.
+        const memberDurations = grp_members.map(grp_memberDuration);
         const maxDuration = Math.max(...memberDurations);
 
         // Fetch availability using the longest duration as the window

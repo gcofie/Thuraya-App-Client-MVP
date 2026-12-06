@@ -17,26 +17,9 @@
     return window.firebase && firebase.auth ? firebase.auth() : null;
   }
 
-  function p9bDb() {
-    return window.firebase && firebase.firestore ? firebase.firestore() : null;
-  }
-
   function p9bToast(message, type = "info") {
     if (typeof window.toast === "function") window.toast(message, type);
     else alert(message);
-  }
-
-  function p9bGoTo(screenId) {
-    if (typeof window.goToStep === "function") window.goToStep(screenId);
-    else if (typeof window.showScreen === "function") window.showScreen(screenId);
-    else {
-      document.querySelectorAll(".screen").forEach((screen) => screen.classList.remove("active"));
-      document.getElementById(screenId)?.classList.add("active");
-    }
-  }
-
-  function p9bCleanPhone(value) {
-    return String(value || "").replace(/\D/g, "");
   }
 
   function p9bSetLoading(button, isLoading, label) {
@@ -66,49 +49,6 @@
     return true;
   }
 
-  async function p9bEnsureClientProfile(user, provider = "password") {
-    const db = p9bDb();
-    if (!user || !user.email || !db) return;
-
-    const email = user.email.toLowerCase();
-    const ref = db.collection("Client_Users").doc(email);
-    const snap = await ref.get();
-    const existing = snap.exists ? (snap.data() || {}) : {};
-
-    await ref.set(
-      {
-        email,
-        name: existing.name || user.displayName || "",
-        phone: existing.phone || "",
-        dob: existing.dob || existing.Date_Of_Birth || "",
-        authProvider: existing.authProvider || provider,
-        profileComplete: !!(existing.name && p9bCleanPhone(existing.phone).length === 10 && (existing.dob || existing.Date_Of_Birth)),
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        createdAt: existing.createdAt || firebase.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
-
-    const nameEl = document.getElementById("prof_name");
-    const phoneEl = document.getElementById("prof_phone");
-    const emailEl = document.getElementById("prof_email");
-    const genderEl = document.getElementById("prof_gender");
-    const dobEl = document.getElementById("prof_dob");
-
-    if (nameEl && !nameEl.value) nameEl.value = existing.name || user.displayName || "";
-    if (phoneEl && !phoneEl.value) phoneEl.value = existing.phone || existing.Tel_Number || "";
-    if (emailEl) emailEl.value = email;
-    if (genderEl && existing.gender && !genderEl.value) genderEl.value = existing.gender;
-    if (dobEl && !dobEl.value) dobEl.value = existing.dob || existing.Date_Of_Birth || "";
-
-    const profileComplete = !!((existing.name || user.displayName) && p9bCleanPhone(existing.phone).length === 10 && (existing.dob || existing.Date_Of_Birth));
-
-    if (!profileComplete) {
-      p9bGoTo("screen-profile");
-      p9bToast("Please complete your profile before booking.", "info");
-    }
-  }
-
   async function p9bSignIn(scope = document, button = null) {
     const auth = p9bAuth();
     if (!auth) return p9bToast("Firebase Auth is not ready.", "error");
@@ -119,8 +59,7 @@
 
     p9bSetLoading(button, true);
     try {
-      const result = await auth.signInWithEmailAndPassword(email, password);
-      await p9bEnsureClientProfile(result.user, "password");
+      await auth.signInWithEmailAndPassword(email, password);
       document.getElementById("p9SoftGateModal")?.remove();
       p9bToast("Signed in successfully.", "success");
     } catch (e) {
@@ -141,8 +80,7 @@
 
     p9bSetLoading(button, true);
     try {
-      const result = await auth.createUserWithEmailAndPassword(email, password);
-      await p9bEnsureClientProfile(result.user, "password");
+      await auth.createUserWithEmailAndPassword(email, password);
       document.getElementById("p9SoftGateModal")?.remove();
       p9bToast("Account created. Please complete your profile.", "success");
     } catch (e) {
