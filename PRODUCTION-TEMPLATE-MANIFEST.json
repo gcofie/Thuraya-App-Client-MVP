@@ -49,8 +49,8 @@
     },
     {
       "path": "client/index.html",
-      "sha256": "c815f5e934981c3ecfb18b34fb4f79c8c78411fc956163166494bd1e4cfe3012",
-      "bytes": 73135
+      "sha256": "358c178ef12fa53d5e3d42fbd9c236f001d2c9877130b8d9462f24ae785fa96f",
+      "bytes": 73373
     },
     {
       "path": "client/menu-hierarchy.js",

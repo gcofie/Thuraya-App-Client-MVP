@@ -301,8 +301,15 @@
 }
 #screen-welcome .logo-tagline{
   color:#F8F7F3!important;font-family:"Cormorant Garamond",Georgia,serif!important;font-style:italic!important;font-weight:400!important;
-  font-size:clamp(.9rem,3.2vw,.94rem)!important;letter-spacing:0!important;line-height:1.35!important;
+  font-size:min(clamp(.675rem,2.4vw,.705rem),calc((100vw - 3.25rem) / 27))!important;letter-spacing:0!important;line-height:1.35!important;
   margin:0 auto 0!important;text-align:center!important;white-space:nowrap!important;max-width:100%!important;opacity:1!important;
+}
+@media (max-width: 380px) {
+  #screen-welcome .logo-tagline {
+    width: calc(100% + 3rem) !important;
+    max-width: calc(100vw - 3rem) !important;
+    margin-inline: -1.5rem !important;
+  }
 }
 #screen-welcome .logo-tagline::before{content:none!important;display:none!important;}
 #screen-welcome .logo-tagline::after{
