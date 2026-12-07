@@ -4,8 +4,8 @@
   "files": [
     {
       "path": "client/app.js",
-      "sha256": "5fef28ea8429f5d722e0de08ad96ba02ac86f048f327892d3f3f07f2273d0086",
-      "bytes": 287900
+      "sha256": "91cca9defe7b6dae5236308ae085ac6f366818be2e9b02d611acecfae0d2b37a",
+      "bytes": 288326
     },
     {
       "path": "client/availability-effective-schedule.js",
@@ -24,8 +24,8 @@
     },
     {
       "path": "client/booking-transport.local.js",
-      "sha256": "b249d97a23807204ddd2a763383520fc02cb3b58c4770eee9043b16b4f890617",
-      "bytes": 2834
+      "sha256": "7e732b22d596e5b60ec48b4495fa16797858ceb224da2d673a1cad60a3515437",
+      "bytes": 8057
     },
     {
       "path": "client/brand.css",
@@ -64,8 +64,8 @@
     },
     {
       "path": "client/ordinary-request-recovery.js",
-      "sha256": "bc0039974af2b6203ac0b4085f157e72a00baf1de9a95a73fd74dba1ea581c84",
-      "bytes": 4105
+      "sha256": "77f8c471e3304f2687a34741c88c7ca46d78cc33926adbfd4b4c681c7fdfbfa4",
+      "bytes": 9081
     },
     {
       "path": "client/phase-9a-soft-login-gate.js",

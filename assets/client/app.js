@@ -3860,7 +3860,9 @@ function bk_showSlotHoldNotice() {
 const bk_trustedInFlight = new Set();
 const bk_trustedBookingKey=(scope,kind)=>'thuraya.booking.review.'+scope+':'+kind;
 function bk_hasPendingTrustedBooking(kind){
-    const scope=window.ThurayaTrustedClientBooking?.sessionScope?.();
+    const api=window.ThurayaTrustedClientBooking;
+    const scope=api?.sessionScope?.();
+    if (scope) api.clearSettledReview?.(kind);
     return Boolean(scope&&sessionStorage.getItem(bk_trustedBookingKey(scope,kind)));
 }
 
@@ -3887,9 +3889,10 @@ async function bk_submitTrustedReviewedBooking(request, validateNewBooking){
         const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(request)));
         const payload=Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
         if(scope!==api.sessionScope())throw Error('Booking session changed.');
+        api.clearSettledReview?.(request.kind);
         const saved=sessionStorage.getItem(key);
         let pending=saved?JSON.parse(saved):null;
-        if(pending?.attempted&&pending.payload!==payload)throw Error('An earlier booking is unresolved. Check the original request.');
+        if(pending?.attempted&&pending.payload!==payload)throw Error('An earlier booking is unresolved. Use Booking recovery to check the saved request.');
         if(!pending||pending.payload!==payload){
             await validateNewBooking();
             for (const member of request.members) {
@@ -3904,16 +3907,20 @@ async function bk_submitTrustedReviewedBooking(request, validateNewBooking){
             const requestId=await window.ThurayaOrdinaryStaging.allocate('bookingRequest');
             pending={payload,priceQuote:reply.priceQuote,requestId,attempted:false};
         }
-        pending.attempted=true;
         sessionStorage.setItem(key,JSON.stringify(pending));
-        const result=await api.submit({...request,requestId:pending.requestId,priceQuote:pending.priceQuote});
+        const result=await api.submit({...request,requestId:pending.requestId,priceQuote:pending.priceQuote},()=>{
+            pending.attempted=true;
+            sessionStorage.setItem(key,JSON.stringify(pending));
+        });
         if(scope!==api.sessionScope())throw Error('Booking session changed. Reconcile the original request.');
-        if(result?.outcome==='NOT_COMMITTED_STALE_REVIEW'&&result.requestId===pending.requestId){
+        if(['NOT_COMMITTED_STALE_REVIEW','NOT_COMMITTED_RETIRED'].includes(result?.outcome)&&result.requestId===pending.requestId){
             sessionStorage.removeItem(key);
-            throw Error('Published booking details changed. Review the selection again.');
+            throw Error(result.outcome==='NOT_COMMITTED_RETIRED'
+                ? 'The original request was closed without a booking. Review current availability.'
+                : 'Published booking details changed. Review the selection again.');
         }
         bk_verifyTrustedBookingReceipt(request,result);
-        api.confirm?.(pending.requestId);
+        await api.confirm?.(pending.requestId);
         sessionStorage.removeItem(key);
         return result;
     }finally{bk_trustedInFlight.delete(key);}
