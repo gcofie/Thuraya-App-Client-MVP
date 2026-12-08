@@ -95,5 +95,20 @@
         if (!periods.some(p => start >= p.startMins && start + duration <= p.endMins)) return { ok: false, code: 'OUTSIDE_WORKING_HOURS' };
         return { ok: true, code: 'AVAILABLE' };
     }
-    return Object.freeze({ calendarDate, weekday, minutes, record, records, resolve, check });
+    function technicianOperational(data, now = Date.now()) {
+        if (!data || typeof data !== 'object') return null;
+        if (!Object.hasOwn(data, 'technicianOperational')) return { status: 'ACTIVE', revision: 0 };
+        const state = data.technicianOperational;
+        const millis = typeof state?.effectiveAt?.toMillis === 'function' ? state.effectiveAt.toMillis() : NaN;
+        if (!state || Object.keys(state).length !== 5 || !['ACTIVE', 'INACTIVE'].includes(state.status) ||
+            state.schemaVersion !== 1 || !Number.isSafeInteger(state.revision) || state.revision < 1 ||
+            !Number.isFinite(millis) || millis > now ||
+            typeof state.auditRef !== 'string' || !/^Technician_Status_Audit\/[a-f0-9]{64}$/.test(state.auditRef)) return null;
+        return state;
+    }
+    function technicianAssignable(data) {
+        return technicianOperational(data)?.status === 'ACTIVE' && data.active !== false && data.disabled !== true &&
+            !['inactive', 'disabled', 'archived', 'terminated'].includes(String(data.status || '').toLowerCase());
+    }
+    return Object.freeze({ calendarDate, weekday, minutes, record, records, resolve, check, technicianOperational, technicianAssignable });
 });

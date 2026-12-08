@@ -4,8 +4,8 @@
   "files": [
     {
       "path": "client/app.js",
-      "sha256": "91cca9defe7b6dae5236308ae085ac6f366818be2e9b02d611acecfae0d2b37a",
-      "bytes": 288326
+      "sha256": "13fc756fb78014aa99e83e5eb20ea7f9534ad32bde25c305d2fddb8c3b935c96",
+      "bytes": 288440
     },
     {
       "path": "client/availability-effective-schedule.js",
@@ -14,13 +14,13 @@
     },
     {
       "path": "client/availability-schedule-policy.js",
-      "sha256": "366bfaeb04622c602af9443ab773ec8de4b68f99d039d80344f160671cd0de04",
-      "bytes": 5839
+      "sha256": "e86d45448c4da00533d81a62367f3e6808f1ab5508801b372f6ca4603cd89154",
+      "bytes": 6987
     },
     {
       "path": "client/availability.js",
-      "sha256": "f9e34944b43afcd28ae74eb2940accfc5eba926c6db8d633b76386056153a7d3",
-      "bytes": 36193
+      "sha256": "c1acd7f375c6cfa24d1e5785dea8d558d2ebcec24e3d442665e71c389b211405",
+      "bytes": 36297
     },
     {
       "path": "client/booking-transport.local.js",

@@ -283,14 +283,25 @@ function av_renderSlots(slotMap, container, onSelect, smartOptions = {}) {
 //  Layer 2 — Staff_Leave:     approved leave
 //  Layer 3 — Appointments:    existing bookings
 // ============================================================
+async function av_eligibleTechnician(email) {
+    const identity = await db.collection('Users').doc(email).get({ source: 'server' });
+    const user = identity.exists && !identity.metadata?.fromCache && !identity.metadata?.hasPendingWrites ? identity.data() : null;
+    const roles = user && (Array.isArray(user.roles) ? user.roles : [user.role]);
+    return window.ThurayaAvailabilitySchedulePolicy.technicianAssignable(user) && user.visibleToClients !== false &&
+        roles.some(role => /^(tech|technician|test tech)$/i.test(String(role || '').trim()));
+}
+
 async function av_getSlotMap(dateStr, techEmails, totalMins) {
     dateStr = window.ThurayaAvailabilitySchedulePolicy.calendarDate(dateStr);
     if (!dateStr || !Number.isInteger(Number(totalMins)) || Number(totalMins) <= 0) throw new Error('Invalid appointment date or duration.');
-    techEmails = (techEmails || []).filter(Boolean);
+    techEmails = [...new Set((techEmails || []).filter(Boolean))];
     totalMins = parseInt(totalMins || 0, 10);
 
     const today = av_todayStr();
     if (dateStr < today) return {};
+    const eligible = await Promise.all(techEmails.map(av_eligibleTechnician));
+    techEmails = techEmails.filter((_, index) => eligible[index]);
+    if (!techEmails.length) return {};
     const isToday = dateStr === today;
     const nowMins  = isToday ? av_currentMins() + AV_SAME_DAY_SLOT_LEAD_MINS : -1;
 
@@ -741,12 +752,6 @@ window.av_validateBookingAssignments = async function(assignments) {
         const start = policy.minutes(row.time);
         if (!date || !Number.isInteger(start) || !Number.isInteger(row.duration) || row.duration <= 0 ||
             !bk_techs.some(tech => tech.email === row.techEmail)) throw new Error('Please choose an available technician and time.');
-        const identity = await db.collection('Users').doc(row.techEmail).get({ source: 'server' });
-        const user = identity.exists ? identity.data() : null;
-        const roles = user && (Array.isArray(user.roles) ? user.roles : [user.role]);
-        if (!user || user.visibleToClients === false || user.active === false || user.disabled === true ||
-            ['inactive','disabled','archived','terminated'].includes(String(user.status || '').toLowerCase()) ||
-            !roles.some(role => /^(tech|technician|test tech)$/i.test(String(role || '').trim()))) throw new Error('This technician is no longer available. Please choose another technician.');
         const map = await av_getSlotMap(date, [row.techEmail], row.duration);
         if (!(map[start] || []).includes(row.techEmail)) throw new Error('This technician or time is no longer available. Please choose another technician or time.');
         const busy = await bk_buildBusyByTechForDate(date, { requireFresh: true });

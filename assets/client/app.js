@@ -3159,7 +3159,7 @@ async function loadTechs() {
             if (!isTech) return;
 
             // Hide techs marked invisible to clients.
-            if (d.visibleToClients === false) return;
+            if (d.visibleToClients === false || !window.ThurayaAvailabilitySchedulePolicy.technicianAssignable(d)) return;
 
             bk_techs.push({
                 email: doc.id,
