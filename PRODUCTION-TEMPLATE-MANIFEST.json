@@ -4,8 +4,8 @@
   "files": [
     {
       "path": "client/app.js",
-      "sha256": "13fc756fb78014aa99e83e5eb20ea7f9534ad32bde25c305d2fddb8c3b935c96",
-      "bytes": 288440
+      "sha256": "dd2eeb20a733288709f57d91772766d2be088635c738263accf02aba2d45a531",
+      "bytes": 247653
     },
     {
       "path": "client/availability-effective-schedule.js",
@@ -44,8 +44,8 @@
     },
     {
       "path": "client/group-booking.js",
-      "sha256": "8ddc32f62e02b3cdc0271def2a3558e5369326e7d7f0ffedadb6bad0c244546c",
-      "bytes": 131811
+      "sha256": "21045bcf2fb3926fee6b0c12f9fe813c0e3ff16795923c0a7e5a097a83d3c95d",
+      "bytes": 132591
     },
     {
       "path": "client/index.html",
@@ -54,8 +54,8 @@
     },
     {
       "path": "client/menu-hierarchy.js",
-      "sha256": "068f029a81748ab64959ff03629b6a39ba91f1d9ce3e10d453738701d4a9f077",
-      "bytes": 10496
+      "sha256": "bf0ad4231b35fa42079d4df3c1ffa4d5bf03b47c27dd7971da1cc5383b062f13",
+      "bytes": 12602
     },
     {
       "path": "client/ordinary-bootstrap.js",

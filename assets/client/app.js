@@ -1309,7 +1309,7 @@ function bk_menuNumber(value, fallback = 0) {
     return Number.isFinite(n) ? n : fallback;
 }
 
-function bk_menuIsActive(data = {}) {
+function bk_menuIsPublished(data = {}) {
     const rawActive = bk_menuField(data, ['isActive', 'Is Active', 'active', 'Active'], '');
     if (rawActive !== '') {
         const a = String(rawActive).trim().toLowerCase();
@@ -1317,8 +1317,13 @@ function bk_menuIsActive(data = {}) {
     }
 
     const st = String(bk_menuField(data, ['status', 'Status'], 'active')).trim().toLowerCase();
-    return !['inactive', 'disabled', 'off', 'false', 'no', '0', 'archived', 'deleted'].includes(st) &&
-        window.ThurayaMenuHierarchy.available(data);
+    return ['', 'active', 'published', 'enabled', 'true', 'yes', '1'].includes(st) &&
+        !['true','yes','1'].includes(String(data.deleted).trim().toLowerCase()) &&
+        (data.managementApprovalRequired !== true || data.managementApproved === true);
+}
+
+function bk_menuIsActive(data = {}) {
+    return bk_menuIsPublished(data) && window.ThurayaMenuHierarchy.available(data);
 }
 
 function bk_cleanMenuLabel(value, fallback = '') {
@@ -1414,17 +1419,26 @@ function bk_renderLoadedMenu(services, source = 'Menu_Settings_V2') {
     renderMenuForDept(bk_selectedDept);
 }
 
+let bk_consultationTreatments = [], bk_includedTreatments = [];
+
 function loadMenu() {
     const container = document.getElementById('bk_serviceMenu');
 
     db.collection('Menu_Settings_V2').onSnapshot(snap => {
         const services = [];
+        const consultations = [];
+        const included = [];
         snap.forEach(doc => {
             const data = doc.data() || {};
             if (bk_menuIsActive(data)) services.push(bk_normalizeV2MenuDoc(doc));
+            else if (bk_menuIsPublished(data) && data.bookingRules?.consultationPrice === true &&
+                window.ThurayaMenuHierarchy.validRules(data.bookingRules)) consultations.push(bk_normalizeV2MenuDoc(doc));
+            else if (bk_menuIsPublished(data) && data.bookingRules?.autoIncluded === true) included.push(bk_normalizeV2MenuDoc(doc));
         });
+        bk_consultationTreatments = consultations;
+        bk_includedTreatments = included;
 
-        if (services.length) {
+        if (services.length || consultations.length) {
             bk_renderLoadedMenu(services, 'Menu_Settings_V2');
             return;
         }
@@ -1435,6 +1449,8 @@ function loadMenu() {
             '<p style="text-align:center;color:var(--text-muted);padding:32px 0;">No active services found in Menu Settings V2.</p>';
     }, err => {
         console.error('Menu_Settings_V2 unavailable:', err);
+        bk_consultationTreatments = [];
+        bk_includedTreatments = [];
         bk_menuServices = [];
         bk_publishMenuSyncState([], 'Menu_Settings_V2');
         const c = document.getElementById('bk_serviceMenu');
@@ -1443,377 +1459,6 @@ function loadMenu() {
     });
 }
 
-function renderMenuForDeptLegacy(dept) {
-    const container = document.getElementById('bk_serviceMenu');
-    if (!container) return;
-
-    /*
-      Accordion service menu — Option B:
-      - all sections collapsed by default
-      - multiple sections can stay open
-      - individual menu follows the same category logic used by group booking
-    */
-    const aliases = {
-        'I. HAND THERAPIES': 'I. HAND THERAPY RITUALS',
-        'I. HAND THERAPIES ': 'I. HAND THERAPY RITUALS',
-        'O FOOT THERAPY RITUALS': 'FOOT THERAPY RITUALS',
-        'O ADD ONS & UPGRADES': 'ADD ONS & UPGRADES',
-        'O HAND THERAPY & ENHANCEMENT RITUALS': 'HAND THERAPY & ENHANCEMENT RITUALS'
-    };
-
-    const typeOrder = { radio: 0, checkbox: 1, counter: 2 };
-    const dbData = { Hand: {}, Foot: {} };
-
-    function cleanCategory(s) {
-        let cat = (s.category || s.subCategory || s.mainCategory || 'Uncategorized');
-        cat = String(cat).trim().replace(/\s+/g, ' ');
-        return aliases[cat] || aliases[cat.toUpperCase()] || cat;
-    }
-
-    function addToDept(d, cat, service) {
-        if (!dbData[d]) dbData[d] = {};
-        if (!dbData[d][cat]) dbData[d][cat] = [];
-        dbData[d][cat].push(service);
-    }
-
-    (bk_menuServices || []).forEach(s => {
-        const cat = cleanCategory(s);
-        const serviceDept = s.department || 'Hand';
-
-        if (serviceDept === 'Both') {
-            addToDept('Hand', cat, s);
-            addToDept('Foot', cat, s);
-        } else {
-            addToDept(serviceDept, cat, s);
-        }
-    });
-
-    Object.values(dbData).forEach(dObj => {
-        Object.values(dObj).forEach(arr => {
-            arr.sort((a, b) =>
-                (typeOrder[a.inputType || 'radio'] ?? 1) - (typeOrder[b.inputType || 'radio'] ?? 1) ||
-                (Number(a.sortOrder) || 999) - (Number(b.sortOrder) || 999) ||
-                (Number(a.order) || 999) - (Number(b.order) || 999) ||
-                (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' })
-            );
-        });
-    });
-
-    const romanMap = { I:1, II:2, III:3, IV:4, V:5, VI:6, VII:7, VIII:8, IX:9, X:10 };
-    function sectionRank(cat) {
-        const c = String(cat || '').trim();
-        const upper = c.toUpperCase();
-
-        const roman = upper.match(/^(I|II|III|IV|V|VI|VII|VIII|IX|X)\./);
-        if (roman) return romanMap[roman[1]] || 50;
-
-        const numeric = upper.match(/^(\d+)\./);
-        if (numeric) return Number(numeric[1]);
-
-        if (upper.includes('HAND THERAPY')) return 10;
-        if (upper.includes('PLEIADES')) return 20;
-        if (upper.includes('NAIL ARCHITECTURE')) return 30;
-        if (upper.includes('DESIGNER')) return 40;
-        if (upper.includes('EMBELLISH')) return 50;
-        if (upper.includes('ADD')) return 80;
-        if (upper.includes('FINISH')) return 85;
-        if (upper.includes('FOOT')) return 10;
-
-        return 99;
-    }
-
-    function helperText(cat, items) {
-        const upper = String(cat || '').toUpperCase();
-        const count = items.length;
-        if (upper.includes('ADD') || upper.includes('UPGRADE') || upper.includes('EMBELLISH') || upper.includes('DESIGNER')) {
-            return `Enhancements · optional · ${count} option${count === 1 ? '' : 's'}`;
-        }
-        if (items.some(s => (s.inputType || 'radio') !== 'radio')) {
-            return `Choose your ritual · optional add-ons available · ${count} option${count === 1 ? '' : 's'}`;
-        }
-        return `Core treatments · choose one · ${count} option${count === 1 ? '' : 's'}`;
-    }
-
-    function footDisplayTitle(cat) {
-        return String(cat || '')
-            .replace(/^\s*[A-Z]\.\s*/i, '')
-            .replace(/^\s*(I|II|III|IV|V|VI|VII|VIII|IX|X)\.\s*/i, '')
-            .replace(/^\s*\d+\.\s*/, '')
-            .trim();
-    }
-
-    function footPriority(cat) {
-        const c = footDisplayTitle(cat).toUpperCase();
-        if (c.includes('FOUNDATION')) return 10;
-        if (c.includes('URBAN EXPRESS')) return 20;
-        if (c.includes('MEDI') || c.includes('CLEANSE')) return 30;
-        if (c.includes('FINISHING INDULGENCE')) return 40;
-        if (c.includes('POLISH') || c.includes('FINISH')) return 50;
-        return 999;
-    }
-
-    const sortedCats = Object.keys(dbData[dept] || {}).sort((a, b) => {
-        if (dept === 'Foot') {
-            const ap = footPriority(a);
-            const bp = footPriority(b);
-            if (ap !== bp) return ap - bp;
-            return footDisplayTitle(a).localeCompare(footDisplayTitle(b), undefined, { numeric: true, sensitivity: 'base' });
-        }
-        const ar = sectionRank(a);
-        const br = sectionRank(b);
-        if (ar !== br) return ar - br;
-        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-    });
-
-    if (!sortedCats.length) {
-        container.innerHTML =
-            '<p style="text-align:center;color:var(--text-muted);padding:32px 0;">No services available for this category.</p>';
-        updateBreakdown();
-        return;
-    }
-
-    let html = '';
-
-    sortedCats.forEach((cat, index) => {
-        const items = dbData[dept][cat] || [];
-        const singles = items.filter(s => (s.inputType || 'radio') === 'radio');
-        const multis = items.filter(s => (s.inputType || 'radio') !== 'radio');
-        const sectionId = `bk_menu_section_${dept}_${index}`;
-        const displayCat = dept === 'Foot' ? footDisplayTitle(cat) : cat;
-        const helper = helperText(displayCat, items);
-
-        html += `
-            <div class="thuraya-accordion-section" data-category="${cat}">
-                <button type="button" class="thuraya-accordion-head" aria-expanded="false" aria-controls="${sectionId}" onclick="bk_toggleMenuSection(this)">
-                    <span class="thuraya-accordion-title-wrap">
-                        <span class="thuraya-accordion-title">${displayCat}</span>
-                        <span class="thuraya-accordion-meta">${helper}</span>
-                    </span>
-                    <span class="thuraya-accordion-chevron">›</span>
-                </button>
-                <div class="thuraya-accordion-body" id="${sectionId}">
-                    <div class="thuraya-accordion-inner">`;
-
-        if (singles.length && multis.length) {
-            html += `<div class="menu-subgroup-label">Choose your ritual <span>— select one</span></div>`;
-            singles.forEach(s => { html += _buildCard(s, dept); });
-
-            html += `<div class="menu-subgroup-divider"></div>
-                     <div class="menu-subgroup-label">Enhancements &amp; Add-ons <span>— select any</span></div>`;
-            multis.forEach(s => { html += _buildCard(s, dept); });
-        } else {
-            items.forEach(s => { html += _buildCard(s, dept); });
-        }
-
-        html += `
-                    </div>
-                </div>
-            </div>`;
-    });
-
-    container.innerHTML = html;
-
-    // Restore selected state after render, and auto-open sections containing selected services.
-    bk_selectedServices.forEach(sel => {
-        const cb  = document.getElementById('bk_cb_'  + sel.id);
-        const qty = document.getElementById('bk_qty_' + sel.id);
-        if (cb) {
-            cb.checked = true;
-            const card = cb.closest('.service-card');
-            card?.classList.add('selected');
-            const section = cb.closest('.thuraya-accordion-section');
-            if (section) {
-                section.classList.add('open');
-                const head = section.querySelector('.thuraya-accordion-head');
-                if (head) head.setAttribute('aria-expanded', 'true');
-            }
-        }
-        if (qty) {
-            qty.value = sel.qty || 1;
-            const section = qty.closest('.thuraya-accordion-section');
-            if (section) {
-                section.classList.add('open');
-                const head = section.querySelector('.thuraya-accordion-head');
-                if (head) head.setAttribute('aria-expanded', 'true');
-            }
-        }
-    });
-
-    setTimeout(bk_finalSyncCTAs, 60);
-    updateBreakdown();
-}
-
-
-
-// ── THURAYA PRODUCTION MENU STRUCTURE — HAND THERAPY ─────
-// Reference-approved structure: Category → Main Menu → Sub Menu → System Group → Service.
-// This is UI/data rendering only. Booking selection still uses the existing bk_toggleCard / _buildCard flow.
-const THURAYA_HAND_MENU_REFERENCE = [
-  {
-    key: 'hand-rituals',
-    title: '1. Hand Therapies & Rituals',
-    description: 'Restorative and grooming rituals designed for softness, balance, and refined presentation.',
-    children: [
-      { name: 'Youthful Touch — Hand Renewal', duration: 45, price: 220, inputType: 'radio', desc: 'A 45-minute hand renewal ritual for visible softness, care, and refined presentation.' },
-      { name: 'Silken Restore — Hand Balance', duration: 30, price: 165, inputType: 'radio', desc: 'A 30-minute balancing hand treatment focused on hydration, comfort, and a smooth finish.' },
-      { name: 'Precision Groom — Men', duration: 45, price: 220, inputType: 'radio', desc: 'A 45-minute grooming ritual designed for clean, confident, masculine hand care.' }
-    ]
-  },
-  {
-    key: 'luxe-addons',
-    title: '2. Luxe Add Ons & Upgrades',
-    description: 'Enhancements designed to elevate your base service with finishing indulgence and polish upgrades.',
-    children: [
-      {
-        key: 'finishing-indulgences', title: 'A. Finishing Indulgences', description: 'Comfort-led upgrades that extend the ritual through massage, warmth, and restoration.',
-        children: [
-          { name: 'Lush Arm Sculpt Massage', price: 50, inputType: 'checkbox', desc: 'A sculpting arm massage add-on to soften tension and complete the hand ritual.' },
-          { name: 'Paraffin Restoration Mask', price: 50, inputType: 'checkbox', desc: 'A warm paraffin mask to seal moisture and restore a supple hand feel.' },
-          { name: 'Hot Stone Arm Massage', price: 80, inputType: 'checkbox', desc: 'A heated stone massage upgrade for deeper relaxation and premium finishing.' }
-        ]
-      },
-      {
-        key: 'polish-finish-luxe', title: 'B. Polish & Finish', description: 'Finishing options that refine the final look with polish, tip work, or chrome expression.',
-        children: [
-          { name: 'Gel Polish Upgrade', price: 60, inputType: 'checkbox', desc: 'A long-lasting gel polish finish added to your selected hand ritual.' },
-          { name: 'French Tips', price: 105, inputType: 'checkbox', desc: 'A timeless tip finish for clean elegance and refined detail.' },
-          { name: 'Chrome / Manicure', price: 180, inputType: 'checkbox', desc: 'A reflective chrome finish for a modern, high-impact manicure aesthetic.' }
-        ]
-      }
-    ]
-  },
-  {
-    key: 'pleiades-studio',
-    title: '3. Pleiades Studio',
-    description: 'Nail enhancements suite: extensions, layovers, brush-on systems, and design.',
-    badge: 'Enhancement Suite',
-    children: [
-      {
-        key: 'nail-architecture', title: 'A. Nail Architecture', description: 'Acrylic, Gel X extensions, brush-on gel, and structural systems designed to enhance form, durability, and aesthetic balance.',
-        children: [
-          {
-            key: 'acrylic', title: 'A1. Acrylic', description: 'Classic acrylic enhancement system for durable structure, clean length, and refined shape.',
-            children: [
-              { name: 'Acrylic Full Set', displayName: 'Full Set', duration: 90, price: 300, inputType: 'radio', desc: 'A 90-minute full acrylic set for durable structure and polished presentation.' },
-              { name: 'Acrylic Infill', displayName: 'Infill', duration: 60, price: 250, inputType: 'radio', desc: 'A 60-minute maintenance service to refresh growth and restore balance.' },
-              { name: 'Acrylic Removal Only', displayName: 'Removal Only', duration: 45, price: 150, inputType: 'radio', desc: 'A 45-minute safe removal service for existing acrylic enhancements.' },
-              { name: 'Acrylic Removal + New Set', displayName: 'Removal + New Set', duration: 120, price: 350, inputType: 'radio', desc: 'A 120-minute full refresh: removal followed by a new acrylic set.' }
-            ]
-          },
-          {
-            key: 'sculpt-acrylic', title: 'Sculpt Acrylic', description: 'Advanced sculpted acrylic structure for stronger shape control and an elevated enhancement finish.',
-            children: [
-              { name: 'Sculpt Acrylic Full Set', displayName: 'Full Set', duration: 105, price: 380, inputType: 'radio', desc: 'A 105-minute sculpted acrylic full set for advanced structure and shaping.' },
-              { name: 'Sculpt Acrylic Infill', displayName: 'Infill', duration: 75, price: 280, inputType: 'radio', desc: 'A 75-minute sculpt acrylic maintenance service restoring shape and balance.' },
-              { name: 'Sculpt Acrylic Removal + New Set', displayName: 'Removal + New Set', duration: 120, price: 460, inputType: 'radio', desc: 'A 120-minute sculpt acrylic refresh with removal and new structure.' }
-            ]
-          },
-          {
-            key: 'gel-systems', title: 'Gel Systems', description: 'Gel-based enhancement systems including Gel X, BIAB, and DuraGel for flexible or durable structure.',
-            children: [
-              { key: 'gel-x', title: 'A2. Gel X', description: 'Lightweight extension system offering flexibility, comfort, and a natural finish.', children: [
-                { name: 'Gel X Polish Only', displayName: 'Polish Only', price: 145, inputType: 'radio', desc: 'A clean polish application on Gel X base for a refined finish.' },
-                { name: 'Gel X Extensions', displayName: 'Extensions', price: 330, priceLabel: 'GHC300–360', inputType: 'radio', desc: 'Full-length Gel X extensions with seamless structure and natural feel.' },
-                { name: 'Gel X Infill', displayName: 'Infill', price: 280, inputType: 'radio', desc: 'Maintenance service restoring structure, balance, and polish integrity.' },
-                { name: 'Gel X Removal + New Set', displayName: 'Removal + New Set', price: 340, inputType: 'radio', desc: 'Complete removal followed by a fresh Gel X application.' }
-              ]},
-              { key: 'biab', title: 'A3. BIAB', description: 'Builder gel system focused on strength, natural overlays, and nail health.', children: [
-                { name: 'BIAB Overlay', displayName: 'Overlay', price: 280, inputType: 'radio', desc: 'Strengthening overlay enhancing natural nail durability and structure.' },
-                { name: 'BIAB Extensions', displayName: 'Extensions', price: 360, inputType: 'radio', desc: 'Structured builder gel extensions with a natural, balanced aesthetic.' },
-                { name: 'BIAB Infill', displayName: 'Infill', price: 300, inputType: 'radio', desc: 'Refinement and balance restoration for an existing BIAB structure.' },
-                { name: 'BIAB Removal + New Set', displayName: 'Removal + New Set', price: 420, inputType: 'radio', desc: 'Complete refresh with new BIAB structure and finish.' }
-              ]},
-              { key: 'duragel', title: 'A4. DuraGel', description: 'High-durability gel system designed for long-lasting strength and structure.', children: [
-                { name: 'DuraGel Full Set', displayName: 'Full Set', price: 360, inputType: 'radio', desc: 'Full structured gel application designed for durable daily wear.' },
-                { name: 'DuraGel Infill', displayName: 'Infill', price: 300, inputType: 'radio', desc: 'Maintenance and structural correction for an existing DuraGel set.' },
-                { name: 'DuraGel Removal + New Set', displayName: 'Removal + New Set', price: 420, inputType: 'radio', desc: 'Complete removal followed by a new durable gel structure.' }
-              ]}
-            ]
-          }
-        ]
-      },
-      {
-        key: 'polish-finish-pleiades', title: 'B. Polish & Finish', description: 'Finishing polish and styling options repeated within Pleiades Studio for enhancement clients.',
-        children: [
-          { name: 'Gel Polish Upgrade', price: 60, inputType: 'checkbox', desc: 'A durable polish upgrade for enhancement services requiring a finished color layer.' },
-          { name: 'French Tips', price: 105, inputType: 'checkbox', desc: 'A refined tip style for enhancement sets requiring a timeless finish.' },
-          { name: 'Chrome / Manicure', price: 180, inputType: 'checkbox', desc: 'A high-shine chrome or manicure finish for a statement enhancement look.' }
-        ]
-      },
-      {
-        key: 'design-canvas', title: 'C. Design Canvas', description: 'Design enhancement structure for creative nail artistry from minimal editorial detail to couture expression.',
-        children: [
-          { key: 'editorial-art', title: 'C1. Editorial Art', description: 'Visible design details for refined creative expression per nail.', children: [
-            { name: 'Simple Art', price: 12, priceLabel: 'GHC12 / nail', inputType: 'counter', desc: 'Minimal editorial detailing for clean, elegant nail art accents.' },
-            { name: 'Detailed Art', price: 18, priceLabel: 'GHC18 / nail', inputType: 'counter', desc: 'More intricate art work for expressive detail and elevated visual interest.' }
-          ]},
-          { key: 'couture-art', title: 'C2. Couture Art', description: 'Custom design direction for clients seeking a bespoke nail art concept.', children: [
-            { name: 'Custom Design', price: 0, priceLabel: 'Consultation', inputType: 'checkbox', desc: 'Bespoke design work priced and planned after consultation based on detail and complexity.' }
-          ]}
-        ]
-      },
-      {
-        key: 'embellishment-drawers', title: 'D. Embellishment Drawers', description: 'Dimensional and decorative embellishments that add texture, sparkle, and couture detail.',
-        children: [
-          { name: '3D Art', price: 15, inputType: 'counter', desc: 'Dimensional nail art elements for expressive sculptural detail.' },
-          { name: 'Stones & Crystals', price: 10, inputType: 'counter', desc: 'Sparkle and crystal detailing added to selected nails for a luxury finish.' },
-          { name: 'Metals / Pearls', price: 10, inputType: 'counter', desc: 'Metallic or pearl embellishments for refined decorative accents.' }
-        ]
-      }
-    ]
-  },
-  {
-    key: 'repairs',
-    title: '4. Repairs',
-    description: 'Maintenance and corrective services for durability, polish, and restoration.',
-    children: [
-      { name: 'Nail Repair', price: 25, inputType: 'checkbox', desc: 'Targeted correction to restore strength and visual balance to a damaged nail.' },
-      { name: 'Stick-ons', price: 240, inputType: 'radio', desc: 'Quick enhancement set for a polished look with efficient application.' }
-    ]
-  }
-];
-
-function th_slug(value) {
-    return String(value || 'item').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'item';
-}
-function th_norm(value) {
-    return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-function th_findServiceMatch(ref, placementKey, radioGroup) {
-    const wanted = [ref.name, ref.displayName].filter(Boolean).map(th_norm);
-    const match = (bk_menuServices || []).find(s =>
-        wanted.includes(th_norm(s.name)) ||
-        wanted.some(w => th_norm(s.name).includes(w) || w.includes(th_norm(s.name)))
-    );
-
-    // Staff App / Firebase values must win whenever a matching live service exists.
-    // The reference structure remains only as the luxury display shell and fallback.
-    const livePrice = match && match.price !== undefined && match.price !== null && match.price !== '' ? Number(match.price) : undefined;
-    const liveDuration = match && match.duration !== undefined && match.duration !== null && match.duration !== '' ? Number(match.duration) : undefined;
-    const liveDesc = match?.desc || match?.description || match?.serviceDescription;
-
-    const merged = {
-        ...ref,
-        ...(match || {}),
-        price: Number.isFinite(livePrice) ? livePrice : (Number(ref.price) || 0),
-        duration: Number.isFinite(liveDuration) ? liveDuration : (Number(ref.duration) || 0),
-        desc: liveDesc || ref.desc || '',
-        inputType: match?.inputType || ref.inputType || 'radio',
-        tag: match?.tag || ref.tag || '',
-        priceLabel: match?.priceLabel || (Number.isFinite(livePrice) ? '' : (ref.priceLabel || ''))
-    };
-
-    // Keep approved client-facing labels such as "Full Set", while syncing the live values behind them.
-    merged.name = ref.displayName || ref.name || match?.name || 'Service';
-
-    // Keep a placement-safe ID so repeated reference sections do not collide visually/selection-wise.
-    merged.id = `th_${placementKey}_${match?.id || th_slug(ref.name || ref.displayName)}`;
-    merged.department = 'Hand';
-    merged.status = match?.status || ref.status || 'Active';
-    merged.radioGroup = radioGroup || `bk_ref_${placementKey}`;
-    merged.liveSynced = !!match;
-    return merged;
-}
 function th_refEscape(value) {
     return String(value ?? '')
         .replace(/&/g, '&amp;')
@@ -1822,513 +1467,6 @@ function th_refEscape(value) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 }
-
-function th_priceLabel(service) {
-    if (service.priceLabel) return service.priceLabel;
-    const price = Number(service.price) || 0;
-    return price === 0 ? 'Consultation' : `GHC${price}`;
-}
-
-function th_buildReferenceServiceCard(ref, dept, placementKey, radioGroup, variant='simple') {
-    const s = th_findServiceMatch(ref, placementKey, radioGroup);
-    const type = s.inputType || 'radio';
-    const id = s.id;
-    const name = s.name || 'Service';
-    const dur = Number(s.duration) || 0;
-    const price = Number(s.price) || 0;
-    const groupName = type === 'radio' ? (s.radioGroup || radioGroup || `bk_ref_${placementKey}`) : `bk_cb_${id}`;
-    const safeId = bk_jsString(id);
-    const safeName = bk_jsString(name);
-    const safeDept = bk_jsString(dept);
-    const safeGroup = bk_jsString(groupName);
-    const label = th_refEscape(th_priceLabel(s));
-    const desc = th_refEscape(s.desc || '');
-    const title = th_refEscape(name);
-    const inputId = `bk_cb_${id}`;
-    const selected = (bk_selectedServices || []).some(item => item.id === id);
-    const selectedClass = selected ? ' selected' : '';
-    const checkedAttr = selected ? ' checked' : '';
-
-    if (type === 'counter') {
-        const qty = (bk_selectedServices || []).find(item => item.id === id)?.qty || 0;
-        return `
-            <div class="service th-ref-counter-service${qty > 0 ? ' selected' : ''}">
-                <div class="service-row">
-                    <div class="service-name">${title}</div>
-                    <div class="price">${label}</div>
-                </div>
-                ${desc ? `<div class="service-desc">${desc}</div>` : ''}
-                <div class="th-ref-counter-row">
-                    <button type="button" class="counter-btn" onclick="bk_updateCounter('${safeId}',${price},${dur},'${safeName}',-1,'${safeDept}')">−</button>
-                    <input type="number" id="bk_qty_${id}" value="${qty}" min="0" readonly>
-                    <button type="button" class="counter-btn" onclick="bk_updateCounter('${safeId}',${price},${dur},'${safeName}',1,'${safeDept}')">+</button>
-                </div>
-            </div>`;
-    }
-
-    const inputType = type === 'radio' ? 'radio' : 'checkbox';
-    return `
-        <div class="${variant === 'service' ? 'service' : 'simple-service'} th-ref-selectable service-card${selectedClass}"
-             onclick="bk_toggleCard(event,this,'${safeId}','${type}','${safeGroup}',${price},${dur},'${safeName}','${safeDept}')">
-            <input type="${inputType}" name="${th_refEscape(groupName)}" id="${th_refEscape(inputId)}" ${checkedAttr}
-                   style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;">
-            <div class="service-row">
-                <div class="service-name">${title}</div>
-                <div class="price">${label}</div>
-            </div>
-            ${desc ? `<div class="service-desc">${desc}</div>` : ''}
-            ${variant === 'simple' ? `<button type="button" tabindex="-1" class="cta">${type === 'checkbox' ? 'Add Upgrade' : (title.toLowerCase().includes('repair') ? 'Select Repair' : 'Select Ritual')}</button>` : ''}
-        </div>`;
-}
-
-function th_renderServiceRef(ref, dept, placementKey, radioGroup, variant='simple') {
-    return th_buildReferenceServiceCard(ref, dept, placementKey, radioGroup, variant);
-}
-
-function th_isServiceNode(node) {
-    return !node.children;
-}
-
-function th_systemIcon(node) {
-    const t = String(node.title || '').trim();
-    if (/^A1/i.test(t)) return 'A1';
-    if (/^A2/i.test(t)) return 'A2';
-    if (/^A3/i.test(t)) return 'A3';
-    if (/^A4/i.test(t)) return 'A4';
-    if (/^C1/i.test(t)) return 'C1';
-    if (/^C2/i.test(t)) return 'C2';
-    if (/gel systems/i.test(t)) return 'G';
-    return '✦';
-}
-
-function th_renderSubmenu(node, dept, path, depth=1) {
-    const key = `${path}_${th_slug(node.key || node.title || node.name)}`;
-    const serviceChildren = (node.children || []).filter(th_isServiceNode);
-    const groupChildren = (node.children || []).filter(child => !th_isServiceNode(child));
-
-    const servicesHtml = serviceChildren.map(child => th_renderServiceRef(child, dept, `${key}_${th_slug(child.name || child.displayName)}`, key, 'simple')).join('');
-    const groupsHtml = groupChildren.map(child => {
-        const childKey = `${key}_${th_slug(child.key || child.title || child.name)}`;
-        const grandChildren = child.children || [];
-        const allGrandChildrenAreServices = grandChildren.length && grandChildren.every(th_isServiceNode);
-
-        if (allGrandChildrenAreServices) {
-            return th_renderSystem(child, dept, childKey);
-        }
-
-        const nested = grandChildren.map(grand => {
-            if (th_isServiceNode(grand)) return th_renderServiceRef(grand, dept, `${childKey}_${th_slug(grand.name || grand.displayName)}`, childKey, 'service');
-            return th_renderSubmenu(grand, dept, childKey, depth + 1);
-        }).join('');
-
-        return `
-            <div class="system">
-                <div class="system-head">
-                    <div class="system-icon">${th_refEscape(th_systemIcon(child))}</div>
-                    <div>
-                        <h4>${th_refEscape(child.title || '')}</h4>
-                        <p>${th_refEscape(child.description || '')}</p>
-                    </div>
-                </div>
-                ${nested}
-            </div>`;
-    }).join('');
-
-    return `
-        <div class="submenu">
-            <h3>${th_refEscape(node.title || '')}</h3>
-            ${node.description ? `<p class="desc">${th_refEscape(node.description)}</p>` : ''}
-            ${servicesHtml}
-            ${groupsHtml}
-        </div>`;
-}
-
-function th_renderSystem(node, dept, path) {
-    const services = (node.children || []).map(child => th_renderServiceRef(child, dept, `${path}_${th_slug(child.name || child.displayName)}`, path, 'service')).join('');
-    return `
-        <div class="system">
-            <div class="system-head">
-                <div class="system-icon">${th_refEscape(th_systemIcon(node))}</div>
-                <div>
-                    <h4>${th_refEscape(node.title || '')}</h4>
-                    <p>${th_refEscape(node.description || '')}</p>
-                </div>
-            </div>
-            ${services}
-        </div>`;
-}
-
-function th_renderTopNode(node, dept, index) {
-    const key = `hand_${th_slug(node.key || node.title || index)}`;
-    const openAttr = (node.key === 'hand-rituals' || node.key === 'pleiades-studio') ? ' open' : '';
-    const serviceChildren = (node.children || []).filter(th_isServiceNode);
-    const groupChildren = (node.children || []).filter(child => !th_isServiceNode(child));
-    const servicesHtml = serviceChildren.map(child => th_renderServiceRef(child, dept, `${key}_${th_slug(child.name || child.displayName)}`, key, 'simple')).join('');
-    const groupsHtml = groupChildren.map(child => th_renderSubmenu(child, dept, key)).join('');
-    const badge = node.badge ? `<div class="badge">${th_refEscape(node.badge)}</div>` : '';
-    const contentInner = node.badge ? `<div class="menu-card">${badge}${servicesHtml}${groupsHtml}</div>` : `${servicesHtml}${groupsHtml}`;
-
-    return `
-        <details class="th-ref-details"${openAttr}>
-            <summary>
-                <div class="title-block">
-                    <strong>${th_refEscape(node.title || '')}</strong>
-                    <span>${th_refEscape(node.description || '')}</span>
-                </div>
-                <div class="chev">+</div>
-            </summary>
-            <div class="content">${contentInner}</div>
-        </details>`;
-}
-
-function th_openSelectedReferenceSections(container) {
-    (bk_selectedServices || []).forEach(sel => {
-        document.querySelectorAll(`[id="bk_cb_${sel.id}"]`).forEach(input => {
-            input.checked = true;
-            input.closest('.th-ref-selectable')?.classList.add('selected');
-            input.closest('details')?.setAttribute('open', '');
-        });
-        document.querySelectorAll(`[id="bk_qty_${sel.id}"]`).forEach(qty => {
-            qty.value = sel.qty || 1;
-            qty.closest('.th-ref-counter-service')?.classList.toggle('selected', Number(sel.qty || 0) > 0);
-            qty.closest('details')?.setAttribute('open', '');
-        });
-    });
-}
-
-function renderThurayaReferenceMenuForDept(dept) {
-    const container = document.getElementById('bk_serviceMenu');
-    if (!container) return;
-
-    container.classList.add('th-ref-menu');
-    container.innerHTML = THURAYA_HAND_MENU_REFERENCE.map((node, index) => th_renderTopNode(node, dept, index)).join('');
-    th_openSelectedReferenceSections(container);
-
-    setTimeout(bk_finalSyncCTAs, 60);
-    updateBreakdown();
-}
-
-
-// ── THURAYA FOOT MENU CURATED ORDER ──────────────────────
-// UI/data rendering only. Keeps the existing _buildCard / selection logic intact.
-function th_cleanFootCategory(value) {
-    return String(value || '')
-        .trim()
-        .replace(/\s+/g, ' ')
-        .replace(/^(?:[A-Z]|\d+)\.\s*/i, '')
-        .replace(/^O\s+/i, '')
-        .trim();
-}
-
-function th_footCategoryKey(s) {
-    const raw = th_cleanFootCategory(s.subCategory || s.category || s.mainCategory || '');
-    const upper = raw.toUpperCase();
-
-    if (!upper || upper === 'SERVICES' || upper === 'SERVICE') return '';
-    if (upper.includes('FOUNDATION')) return 'Foundation Rituals';
-    if (upper.includes('URBAN')) return 'Urban Express Rituals';
-    if (upper.includes('MEDI') || upper.includes('CLEANSE')) return 'Medi-Cleanse Series';
-    if (upper.includes('FINISHING') || upper.includes('INDULGENCE')) return 'The Finishing Indulgences';
-    if (upper.includes('POLISH') || upper.includes('FINISH')) return 'Polish & Finish';
-
-    return raw;
-}
-
-function th_footMeta(cat, count, items) {
-    const lower = String(cat || '').toLowerCase();
-    const isOptional = lower.includes('finish') || lower.includes('polish') || lower.includes('cleanse') || (items || []).some(s => (s.inputType || 'radio') !== 'radio');
-    const action = isOptional ? 'Choose your ritual · optional add-ons available' : 'Core treatments · choose one';
-    return `${action} · ${count} option${count === 1 ? '' : 's'}`;
-}
-
-function renderFootMenuCustom(dept) {
-    const container = document.getElementById('bk_serviceMenu');
-    if (!container) return;
-
-    container.classList.remove('th-ref-menu');
-
-    const order = [
-        'Foundation Rituals',
-        'Urban Express Rituals',
-        'Medi-Cleanse Series',
-        'The Finishing Indulgences',
-        'Polish & Finish'
-    ];
-
-    const grouped = {};
-    (bk_menuServices || []).forEach(s => {
-        const serviceDept = String(s.department || 'Hand').toLowerCase();
-        const belongsToFoot = serviceDept === 'both' || serviceDept.includes('foot');
-        if (!belongsToFoot) return;
-
-        const cat = th_footCategoryKey(s);
-        if (!cat) return; // removes the unwanted SERVICES bucket
-
-        if (!grouped[cat]) grouped[cat] = [];
-        grouped[cat].push(s);
-    });
-
-    const typeOrder = { radio: 0, checkbox: 1, counter: 2 };
-    Object.values(grouped).forEach(items => {
-        items.sort((a, b) =>
-            (typeOrder[a.inputType || 'radio'] ?? 1) - (typeOrder[b.inputType || 'radio'] ?? 1) ||
-            (Number(a.sortOrder) || 999) - (Number(b.sortOrder) || 999) ||
-            (Number(a.order) || 999) - (Number(b.order) || 999) ||
-            (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' })
-        );
-    });
-
-    function renderFootSection(cat, items, sectionId) {
-        return `
-            <div class="thuraya-accordion-section" data-category="${cat}">
-                <button type="button" class="thuraya-accordion-head" aria-expanded="false" aria-controls="${sectionId}" onclick="bk_toggleMenuSection(this)">
-                    <span class="thuraya-accordion-title-wrap">
-                        <span class="thuraya-accordion-title">${cat}</span>
-                        <span class="thuraya-accordion-meta">${th_footMeta(cat, items.length, items)}</span>
-                    </span>
-                    <span class="thuraya-accordion-chevron">›</span>
-                </button>
-                <div class="thuraya-accordion-body" id="${sectionId}">
-                    <div class="thuraya-accordion-inner">
-                        ${items.map(s => _buildCard(s, dept)).join('')}
-                    </div>
-                </div>
-            </div>`;
-    }
-
-    let html = '';
-    const renderedCats = new Set();
-
-    // Curated luxury order first.
-    order.forEach((cat, index) => {
-        const items = grouped[cat] || [];
-        if (!items.length) return;
-        renderedCats.add(cat);
-        html += renderFootSection(cat, items, `bk_foot_section_${index}`);
-    });
-
-    // Option B fallback: any new Staff App categories appear after the curated menu.
-    Object.keys(grouped)
-        .filter(cat => cat && !renderedCats.has(cat) && !/^services?$/i.test(cat.trim()))
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-        .forEach((cat, index) => {
-            const items = grouped[cat] || [];
-            if (!items.length) return;
-            html += renderFootSection(cat, items, `bk_foot_extra_section_${index}`);
-        });
-
-    container.innerHTML = html || '<p style="text-align:center;color:var(--text-muted);padding:32px 0;">No foot therapy services available.</p>';
-
-    // Restore selected state after re-render and auto-open selected sections.
-    bk_selectedServices.forEach(sel => {
-        const cb  = document.getElementById('bk_cb_'  + sel.id);
-        const qty = document.getElementById('bk_qty_' + sel.id);
-        if (cb) {
-            cb.checked = true;
-            cb.closest('.service-card')?.classList.add('selected');
-            const section = cb.closest('.thuraya-accordion-section');
-            if (section) {
-                section.classList.add('open');
-                section.querySelector('.thuraya-accordion-head')?.setAttribute('aria-expanded', 'true');
-            }
-        }
-        if (qty) {
-            qty.value = sel.qty || 1;
-            const section = qty.closest('.thuraya-accordion-section');
-            if (section) {
-                section.classList.add('open');
-                section.querySelector('.thuraya-accordion-head')?.setAttribute('aria-expanded', 'true');
-            }
-        }
-    });
-
-    setTimeout(() => { bk_syncAllAccordionHeights(container); bk_finalSyncCTAs(); }, 60);
-    updateBreakdown();
-}
-
-
-// ── THURAYA HAND MENU — FOOT-STYLE ACCORDION ─────────────
-// Uses the approved Hand reference data as structure, but renders it with the
-// same clean accordion UX as Foot Therapy. Firebase/Staff App values still win
-// through th_findServiceMatch() before each card is built.
-function th_collectHandLeafServices(node, out=[]) {
-    if (!node) return out;
-    if (!Array.isArray(node.children) || !node.children.length) {
-        if (node.name || node.displayName) out.push(node);
-        return out;
-    }
-    node.children.forEach(child => th_collectHandLeafServices(child, out));
-    return out;
-}
-
-function th_handMeta(node, count) {
-    const title = String(node?.title || '').toLowerCase();
-    if (title.includes('add') || title.includes('upgrade')) return `Choose your ritual • optional add-ons available • ${count} option${count === 1 ? '' : 's'}`;
-    if (title.includes('pleiades')) return `Enhancements • structure, design and finish • ${count} option${count === 1 ? '' : 's'}`;
-    if (title.includes('repair')) return `Maintenance • corrective services • ${count} option${count === 1 ? '' : 's'}`;
-    return `Core treatments • choose one • ${count} option${count === 1 ? '' : 's'}`;
-}
-
-function th_cleanHandCategory(value) {
-    return String(value || '')
-        .trim()
-        .replace(/\s+/g, ' ')
-        .replace(/^(?:[A-Z]|\d+)\.\s*/i, '')
-        .replace(/^O\s+/i, '')
-        .trim();
-}
-
-function th_handCategoryKey(s) {
-    const candidates = [s.mainCategory, s.category, s.subCategory, s.serviceType]
-        .map(th_cleanHandCategory)
-        .filter(Boolean);
-
-    function mapHandCategory(raw) {
-        const upper = String(raw || '').toUpperCase();
-        if (!upper || upper === 'SERVICE' || upper === 'SERVICES') return '';
-        if (upper.includes('HAND') && (upper.includes('THERAP') || upper.includes('RITUAL'))) return 'Hand Therapies';
-        if (upper.includes('FINISHING') || upper.includes('INDULGENCE')) return 'Finishing Indulgences';
-        if (upper.includes('NAIL ARCHITECTURE') || upper.includes('ACRYLIC') || upper.includes('BUILDER') || upper.includes('GEL EXTENSION')) return 'Nail Architecture';
-        if (upper.includes('POLISH') || upper.includes('FINISH')) return 'Polish & Finish';
-        if (upper.includes('PLEIADES')) return 'The Pleiades Studio';
-        if (upper.includes('EDITORIAL')) return 'Editorial Nail Art';
-        if (upper.includes('COUTURE')) return 'Couture Nail Art';
-        if (upper.includes('EMBELLISH') || upper.includes('DRAWER') || upper.includes('STONE') || upper.includes('CRYSTAL')) return 'Embellishment Drawers';
-        if (upper.includes('ADD') || upper.includes('UPGRADE')) return 'Luxe Add Ons & Upgrades';
-        if (upper.includes('REPAIR')) return 'Repairs';
-        return '';
-    }
-
-    for (const c of candidates) {
-        const mapped = mapHandCategory(c);
-        if (mapped) return mapped;
-    }
-
-    // Avoid creating one broad generic bucket when the Staff App sends a ritual group
-    // such as "Hand Therapy & Enhancement Rituals" plus a more specific category.
-    const generic = /^(hand\s+therapy|hand\s+therapies|hand\s+therapy\s*&\s*enhancement\s*rituals|services?)$/i;
-    return candidates.find(c => !generic.test(c)) || candidates[0] || '';
-}
-
-function th_handMeta(cat, count, items) {
-    const lower = String(cat || '').toLowerCase();
-    const isOptional = lower.includes('finish') || lower.includes('polish') || lower.includes('art') || lower.includes('embellish') || lower.includes('add') || lower.includes('upgrade') || (items || []).some(s => (s.inputType || 'radio') !== 'radio');
-    const action = isOptional ? 'Choose your ritual · optional add-ons available' : 'Core treatments · choose one';
-    return `${action} · ${count} option${count === 1 ? '' : 's'}`;
-}
-
-function renderHandMenuFootStyle(dept) {
-    const container = document.getElementById('bk_serviceMenu');
-    if (!container) return;
-
-    container.classList.remove('th-ref-menu');
-
-    // HF89B.1: Client App Hand menu now renders directly from Menu_Settings_V2,
-    // matching Foot Therapy behaviour. This removes the old curated-reference lock
-    // that was hiding the approved Hand categories after sync.
-    const order = [
-        'Hand Therapies',
-        'Finishing Indulgences',
-        'Nail Architecture',
-        'Polish & Finish',
-        'The Pleiades Studio',
-        'Editorial Nail Art',
-        'Couture Nail Art',
-        'Embellishment Drawers',
-        'Luxe Add Ons & Upgrades',
-        'Repairs'
-    ];
-
-    const grouped = {};
-    (bk_menuServices || []).forEach(s => {
-        const serviceDept = String(s.department || 'Hand').toLowerCase();
-        const belongsToHand = serviceDept === 'both' || serviceDept.includes('hand') || (!serviceDept.includes('foot'));
-        if (!belongsToHand) return;
-        if (s.status && String(s.status).toLowerCase() !== 'active') return;
-
-        const cat = th_handCategoryKey(s);
-        if (!cat) return;
-
-        if (!grouped[cat]) grouped[cat] = [];
-        grouped[cat].push(s);
-    });
-
-    const typeOrder = { radio: 0, checkbox: 1, counter: 2 };
-    Object.values(grouped).forEach(items => {
-        items.sort((a, b) =>
-            (typeOrder[a.inputType || 'radio'] ?? 1) - (typeOrder[b.inputType || 'radio'] ?? 1) ||
-            (Number(a.sortOrder) || 999) - (Number(b.sortOrder) || 999) ||
-            (Number(a.order) || 999) - (Number(b.order) || 999) ||
-            (a.name || '').localeCompare(b.name || '', undefined, { numeric: true, sensitivity: 'base' })
-        );
-    });
-
-    function renderHandSection(cat, items, sectionId) {
-        return `
-            <div class="thuraya-accordion-section" data-category="${th_refEscape(cat)}">
-                <button type="button" class="thuraya-accordion-head" aria-expanded="false" aria-controls="${sectionId}" onclick="bk_toggleMenuSection(this)">
-                    <span class="thuraya-accordion-title-wrap">
-                        <span class="thuraya-accordion-title">${th_refEscape(cat)}</span>
-                        <span class="thuraya-accordion-meta">${th_refEscape(th_handMeta(cat, items.length, items))}</span>
-                    </span>
-                    <span class="thuraya-accordion-chevron">›</span>
-                </button>
-                <div class="thuraya-accordion-body" id="${sectionId}">
-                    <div class="thuraya-accordion-inner">
-                        ${items.map(s => _buildCard(s, dept)).join('')}
-                    </div>
-                </div>
-            </div>`;
-    }
-
-    let html = '';
-    const renderedCats = new Set();
-
-    order.forEach((cat, index) => {
-        const items = grouped[cat] || [];
-        if (!items.length) return;
-        renderedCats.add(cat);
-        html += renderHandSection(cat, items, `bk_hand_section_${index}`);
-    });
-
-    Object.keys(grouped)
-        .filter(cat => cat && !renderedCats.has(cat) && !/^services?$/i.test(cat.trim()))
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-        .forEach((cat, index) => {
-            const items = grouped[cat] || [];
-            if (!items.length) return;
-            html += renderHandSection(cat, items, `bk_hand_extra_section_${index}`);
-        });
-
-    container.innerHTML = html || '<p style="text-align:center;color:var(--text-muted);padding:32px 0;">No hand therapy services available.</p>';
-
-    // Restore selected state after re-render and auto-open selected sections.
-    bk_selectedServices.forEach(sel => {
-        const cb  = document.getElementById('bk_cb_'  + sel.id);
-        const qty = document.getElementById('bk_qty_' + sel.id);
-        if (cb) {
-            cb.checked = true;
-            cb.closest('.service-card')?.classList.add('selected');
-            const section = cb.closest('.thuraya-accordion-section');
-            if (section) {
-                section.classList.add('open');
-                section.querySelector('.thuraya-accordion-head')?.setAttribute('aria-expanded', 'true');
-            }
-        }
-        if (qty) {
-            qty.value = sel.qty || 1;
-            const section = qty.closest('.thuraya-accordion-section');
-            if (section) {
-                section.classList.add('open');
-                section.querySelector('.thuraya-accordion-head')?.setAttribute('aria-expanded', 'true');
-            }
-        }
-    });
-
-    setTimeout(() => { bk_syncAllAccordionHeights(container); bk_finalSyncCTAs(); }, 60);
-    updateBreakdown();
-}
-
 
 // ── HF89B2: TRUE Menu_Settings_V2 hierarchy renderer ─────────────
 // Client App only. Uses Menu_Settings_V2 as the single display structure:
@@ -2691,7 +1829,10 @@ function th_renderV2MenuForDept(dept) {
     const body=bk_menuExperience==='curate'
         ? bk_renderCurateStages(stage=>renderHouses(th_v2BuildHierarchy(dept,stage)))
         : renderHouses(groups);
-    container.innerHTML = navigation + guidance + (body || '<p>No treatments available in this view.</p>');
+    const consultations = bk_menuExperience === 'browse' ? bk_consultationTreatments.filter(row=>th_v2ServiceDeptMatches(row,dept)) : [];
+    const quoteOnly = consultations.length ? '<section><h4>Consultation required</h4>' + consultations.map(row=>
+        `<article class="service-card" data-consultation-service="${th_refEscape(row.id)}"><div class="service-card-body"><div class="service-card-name">${th_refEscape(row.name)}</div><div class="service-card-desc">${th_refEscape(row.desc)}</div><p>${th_refEscape(bk_treatmentTerms(row,dept))}</p></div></article>`).join('') + '</section>' : '';
+    container.innerHTML = navigation + guidance + (body || '<p>No treatments available in this view.</p>') + quoteOnly;
 
     bk_selectedServices.forEach(sel => {
         const cb  = document.getElementById('bk_cb_'  + sel.id);
@@ -2809,29 +1950,37 @@ function bk_jsString(value) {
     return String(value ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, ' ');
 }
 
+function bk_treatmentTerms(row, dept) {
+    const price = Number(row.price) || 0;
+    const duration = Number(row.duration) || 0;
+    const amount = 'GHS ' + (Number.isInteger(price) ? String(price) : price.toFixed(2));
+    const unit = row.inputType === 'counter' && !row.bookingRules?.consultationPrice ? (dept === 'Foot' ? ' / toe' : ' / nail') : '';
+    const label = row.bookingRules?.consultationPrice ? (price > 0 ? 'From ' + amount : 'Consultation') : price > 0 ? amount + unit : 'Complimentary';
+    return label + (duration > 0 ? ' · ' + duration + ' min' + unit : '');
+}
+
 function _buildCard(s, dept) {
     const type     = s.inputType || 'radio';
     const name     = s.name      || 'Service';
     const dur      = Number(s.duration) || 0;
     const price    = Number(s.price)    || 0;
-    const descHtml = s.desc ? `<div class="service-card-desc">${s.desc}</div>` : '';
-    const tagHtml  = (s.tag && s.tag !== 'None') ? `<span class="hl-tag">${s.tag}</span>` : '';
-    const priceDisplay = s.priceLabel || `${price} GHC`;
-    const priceTag = `<span class="service-price-pill">${dur > 0 ? dur + ' mins &nbsp;|&nbsp; ' : ''}${priceDisplay}</span>`;
-    const safeName = bk_jsString(name);
-    const safeDept = bk_jsString(dept);
-    const safeId = bk_jsString(s.id);
+    const descHtml = s.desc ? `<div class="service-card-desc">${th_refEscape(s.desc)}</div>` : '';
+    const tagHtml  = (s.tag && s.tag !== 'None') ? `<span class="hl-tag">${th_refEscape(s.tag)}</span>` : '';
+    const priceTag = `<span class="service-price-pill">${th_refEscape(bk_treatmentTerms(s,dept))}</span>`;
+    const safeName = th_refEscape(bk_jsString(name));
+    const safeDept = th_refEscape(bk_jsString(dept));
+    const safeId = th_refEscape(bk_jsString(s.id));
 
     if (type === 'counter') {
         return `
             <div class="service-card" style="align-items:center;">
                 <div class="service-card-body" style="pointer-events:none;">
-                    <div class="service-card-name">${name} ${tagHtml}</div>
+                    <div class="service-card-name">${th_refEscape(name)} ${tagHtml}</div>
                     ${descHtml}${priceTag}
                 </div>
                 <div class="counter-box">
                     <button class="counter-btn" onclick="bk_updateCounter('${safeId}',${price},${dur},'${safeName}',-1,'${safeDept}')">−</button>
-                    <input type="number" id="bk_qty_${s.id}" value="0" min="0" readonly
+                    <input type="number" id="bk_qty_${th_refEscape(s.id)}" value="0" min="0" readonly
                         style="width:44px;height:36px;text-align:center;padding:4px;font-weight:700;border:1px solid var(--border);border-radius:6px;">
                     <button class="counter-btn" onclick="bk_updateCounter('${safeId}',${price},${dur},'${safeName}',1,'${safeDept}')">+</button>
                 </div>
@@ -2840,19 +1989,22 @@ function _buildCard(s, dept) {
 
     const groupName = type === 'radio' ? (s.radioGroup || `bk_base_${dept}`) : `bk_cb_${s.id}`;
     const inputEl   = type === 'radio'
-        ? `<input type="radio"    name="${groupName}" id="bk_cb_${s.id}"
+        ? `<input type="radio"    name="${th_refEscape(groupName)}" id="bk_cb_${th_refEscape(s.id)}"
                style="width:18px;height:18px;min-width:18px;flex-shrink:0;pointer-events:none;accent-color:var(--gold);margin-top:2px;">`
-        : `<input type="checkbox"                    id="bk_cb_${s.id}"
+        : `<input type="checkbox"                    id="bk_cb_${th_refEscape(s.id)}"
                style="width:18px;height:18px;min-width:18px;flex-shrink:0;pointer-events:none;accent-color:var(--gold);margin-top:2px;">`;
 
+    const included = window.ThurayaMenuHierarchy.includedStepsFor(s,bk_includedTreatments);
+    const details = included.length ? '<details><summary>Included steps</summary><ul>' + included.map(step=>
+        `<li><strong>${th_refEscape(step.name)}</strong> ${th_refEscape(step.desc)}</li>`).join('') + '</ul></details>' : '';
     return `
-        <div class="service-card" onclick="bk_toggleCard(event,this,'${safeId}','${type}','${groupName}',${price},${dur},'${safeName}','${safeDept}')">
+        <div class="service-card" onclick="bk_toggleCard(event,this,'${safeId}','${type}','${th_refEscape(bk_jsString(groupName))}',${price},${dur},'${safeName}','${safeDept}')">
             ${inputEl}
             <div class="service-card-body">
-                <div class="service-card-name">${name} ${tagHtml}</div>
+                <div class="service-card-name">${th_refEscape(name)} ${tagHtml}</div>
                 ${descHtml}${priceTag}
             </div>
-        </div>`;
+        </div>${details}`;
 }
 
 window.bk_toggleCard = function(event, card, id, type, groupName, price, dur, name, dept) {
@@ -2897,6 +2049,14 @@ window.bk_toggleCard = function(event, card, id, type, groupName, price, dur, na
             bk_selectedServices = bk_selectedServices.filter(s => s.id !== id);
         }
     }
+    if(input.checked){
+        const replaces=window.ThurayaMenuHierarchy.replacedSelections(id,bk_menuServices);
+        bk_selectedServices=bk_selectedServices.filter(item=>!replaces.includes(item.id));
+        for(const otherId of replaces){
+            const other=document.getElementById('bk_cb_'+otherId);
+            if(other){other.checked=false;other.closest('.service-card')?.classList.remove('selected');}
+        }
+    }
     updateBreakdown();
 };
 
@@ -2908,7 +2068,8 @@ window.bk_updateCounter = function(id, price, dur, name, delta, dept) {
     }
     const input = document.getElementById('bk_qty_' + id);
     if (!input) return;
-    let val = Math.max(0, (parseInt(input.value) || 0) + delta);
+    const limit=window.ThurayaMenuHierarchy.quantityLimit(bk_menuServices.find(row=>row.id===id));
+    const val = Math.max(0, Math.min(limit,(parseInt(input.value) || 0)+delta));
     input.value = val;
     input.closest('.th-ref-counter-service')?.classList.toggle('selected', val > 0);
     bk_selectedServices = bk_selectedServices.filter(s => s.id !== id);
@@ -3100,7 +2261,7 @@ function bk_updateStickyBarOptionA() {
     if (full) full.style.display = 'none';
 
     const selected = bk_selectedServices || [];
-    const active = selected.length > 0;
+    const active = selected.length > 0 && !window.ThurayaMenuHierarchy.validateSelection(selected,bk_menuServices);
 
     // Keep the original sticky button disabled/hidden for safety, but do not use it visually.
     if (oldStickyBtn) {
@@ -5230,19 +4391,38 @@ window.thurayaEngagementAction = window.thurayaEngagementAction || function(acti
         const s1 = await readByField('date'); if (s1) snaps.push(s1);
         const s2 = await readByField('dateString'); if (s2) snaps.push(s2);
 
-        const seen = new Set();
+        const attendance = new Map();
         snaps.forEach(snap => snap.forEach(doc => {
-            if (seen.has(doc.id)) return;
-            seen.add(doc.id);
-            const a = { id: doc.id, ...(doc.data() || {}) };
-            const keys = hf19_keysForAttendance(a);
-            if (!keys.length) return;
+            if (!attendance.has(doc.id)) attendance.set(doc.id, doc.data() || {});
+        }));
 
-            // Clock-out hides any future same-day slots after the clock-out time.
+        const latestRestart = new Map();
+        const now = Date.now();
+        for (const row of attendance.values()) {
+            const email = hf19_norm(row.email || row.staffEmail || row.userEmail);
+            const status = hf19_norm(row.status);
+            const sequence = Number(row.shiftSequence);
+            const clockIn = hf19_toDate(row.clockIn)?.getTime();
+            const clockOut = hf19_toDate(row.clockOut)?.getTime();
+            if (!email.includes('@') || row.isMultiShift !== true || !Number.isInteger(sequence) || sequence < 2 ||
+                !['clocked in', 'clocked out', 'on lunch'].includes(status) || !Number.isFinite(clockIn) || clockIn > now ||
+                (row.clockOut ? !Number.isFinite(clockOut) || clockOut < clockIn : status === 'clocked out')) continue;
+            latestRestart.set(email, Math.max(clockIn, latestRestart.get(email) ?? -Infinity));
+        }
+
+        for (const a of attendance.values()) {
+            const keys = hf19_keysForAttendance(a);
+            if (!keys.length) continue;
+
+            // A verified later shift supersedes an earlier same-day clock-out.
             if (date === hf19_today() && hf19_isClockedOut(a)) {
                 const out = hf19_toDate(a.clockOut);
+                const email = hf19_norm(a.email || a.staffEmail || a.userEmail);
+                const superseded = (latestRestart.get(email) ?? -Infinity) > (out?.getTime() ?? Infinity);
                 const start = hf19_minsFromDate(out);
-                if (Number.isFinite(start)) hf19_addInterval(busyByKey, keys, start, closeTime, 'Attendance Clock-Out');
+                if (!superseded && Number.isFinite(start)) {
+                    hf19_addInterval(busyByKey, keys, start, closeTime, 'Attendance Clock-Out');
+                }
             }
 
             // Active lunch blocks from lunch start until lunch ends. If still active,
@@ -5252,7 +4432,7 @@ window.thurayaEngagementAction = window.thurayaEngagementAction || function(acti
                 let start = hf19_minsFromDate(st);
                 if (!Number.isFinite(start)) start = openTime;
                 hf19_addInterval(busyByKey, keys, start, closeTime, 'Attendance Lunch');
-                return;
+                continue;
             }
 
             // Completed lunch history blocks only the lunch interval. This mainly protects
@@ -5262,7 +4442,7 @@ window.thurayaEngagementAction = window.thurayaEngagementAction || function(acti
             if (lunchStart && lunchEnd) {
                 hf19_addInterval(busyByKey, keys, hf19_minsFromDate(lunchStart), hf19_minsFromDate(lunchEnd), 'Attendance Lunch History');
             }
-        }));
+        }
 
         return busyByKey;
     }

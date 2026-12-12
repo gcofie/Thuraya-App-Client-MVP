@@ -36,11 +36,11 @@
     }
     function validRules(rules) {
         if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return false;
-        const allowed = new Set(['requiresAny', 'exclusiveGroup', 'maxQuantity', 'includesPreparation', 'consultationPrice', 'included', 'autoIncluded']);
+        const allowed = new Set(['requiresAny', 'excludesAny', 'exclusiveGroup', 'maxQuantity', 'includesPreparation', 'consultationPrice', 'included', 'autoIncluded']);
         return Object.keys(rules).every(key => allowed.has(key)) &&
-            (!has(rules, 'requiresAny') || (Array.isArray(rules.requiresAny) &&
-                rules.requiresAny.length > 0 && rules.requiresAny.length <= 25 &&
-                new Set(rules.requiresAny).size === rules.requiresAny.length && rules.requiresAny.every(validId))) &&
+            ['requiresAny','excludesAny'].every(key => !has(rules, key) || (Array.isArray(rules[key]) &&
+                rules[key].length > 0 && rules[key].length <= 25 &&
+                new Set(rules[key]).size === rules[key].length && rules[key].every(validId))) &&
             (!has(rules, 'exclusiveGroup') || validId(rules.exclusiveGroup)) &&
             (!has(rules, 'maxQuantity') || (Number.isInteger(rules.maxQuantity) && rules.maxQuantity >= 1 && rules.maxQuantity <= 99)) &&
             (!has(rules, 'includesPreparation') || typeof rules.includesPreparation === 'boolean') &&
@@ -62,6 +62,17 @@
     function unitPrice(row) {
         return Number(String(row.price ?? row.Price ?? row.priceGHC ?? 0).replace(/^(?:GHS|GHC)\s*/i, '').replaceAll(',', ''));
     }
+    function timedComplimentary(row) {
+        const rules = row?.bookingRules;
+        return !!row && unitPrice(row) === 0 && Number.isSafeInteger(minutes(row)) && minutes(row) > 0 &&
+            choiceType(row) === 'checkbox' && validRules(rules) && !!rules.requiresAny?.length &&
+            !rules.included && !rules.autoIncluded && !rules.consultationPrice;
+    }
+    function hasPaidFoundation(row, catalogue) {
+        return row.bookingRules.requiresAny.some(id => id !== row.id && catalogue.some(item => item.id === id &&
+            unitPrice(item) > 0 && minutes(item) > 0 && available(item) &&
+            serviceSuites(row).some(suite => serviceSuites(item).includes(suite))));
+    }
     function available(row) {
         if (!row || row.deleted === true || row.isActive === false ||
             ['false', 'no', '0'].includes(String(row.isActive).toLowerCase()) ||
@@ -72,8 +83,23 @@
         if (row.bookingRules?.consultationPrice === true || row.bookingRules?.autoIncluded === true) return false;
         if (row.bookingRules?.included === true &&
             (minutes(row) !== 0 || unitPrice(row) !== 0 || choiceType(row) !== 'checkbox')) return false;
+        if ((has(row,'bookingRules') || has(row,'menuPlacement')) && unitPrice(row) === 0 &&
+            minutes(row) > 0 && !timedComplimentary(row)) return false;
         // An included zero-minute enhancement can accompany a positive service.
         return !(minutes(row) === 0 && (unitPrice(row) > 0 || choiceType(row) === 'radio'));
+    }
+    function includedStepsFor(base, candidates) {
+        if (!available(base) || unitPrice(base) <= 0 || minutes(base) <= 0) return [];
+        return candidates.filter(row => row.bookingRules?.autoIncluded === true && validRules(row.bookingRules) &&
+            unitPrice(row) === 0 && minutes(row) === 0 && choiceType(row) === 'checkbox' && hasPaidFoundation(row,[base]));
+    }
+    function quantityLimit(row) {
+        const limit=row?.bookingRules?.maxQuantity;
+        return Number.isInteger(limit) && limit>=1 && limit<=99 ? limit : Infinity;
+    }
+    function replacedSelections(id, catalogue) {
+        const group=catalogue.find(row=>row.id===id)?.bookingRules?.exclusiveGroup;
+        return group ? catalogue.filter(row=>row.id!==id && row.bookingRules?.exclusiveGroup===group).map(row=>row.id) : [];
     }
     function placement(row, suite) {
         const configured = row?.menuPlacement;
@@ -138,6 +164,10 @@
                 if (groups.has(rules.exclusiveGroup)) return 'MENU_INCOMPATIBLE_SERVICES';
                 groups.add(rules.exclusiveGroup);
             }
+            if (rules.excludesAny?.some(other => other !== id && selectedIds.has(other))) return 'MENU_INCOMPATIBLE_SERVICES';
+            if (timedComplimentary(row) && !hasPaidFoundation({...row,id},rows.map(entry=>({...entry.row,id:entry.id})))) {
+                return 'MENU_SERVICE_REQUIRES_FOUNDATION';
+            }
             if (rules.requiresAny && !rules.requiresAny.some(required => required !== id && selectedIds.has(required))) {
                 return 'MENU_SERVICE_REQUIRES_FOUNDATION';
             }
@@ -153,5 +183,5 @@
         return !allowEmpty && duration <= 0 ? 'MENU_BOOKING_REQUIRES_POSITIVE_DURATION' : null;
     }
     return Object.freeze({ suites, houseLabel, serviceSuites, validPlacement, validRules,
-        placement, renderPlaced, available, validateSelection });
+        placement, renderPlaced, available, timedComplimentary, hasPaidFoundation, includedStepsFor, quantityLimit, replacedSelections, validateSelection });
 });

@@ -449,28 +449,29 @@ function grp_buildCard(s, dept, sel) {
     const name = s.name || 'Service';
     const dur = Number(s.duration) || 0;
     const price = Number(s.price) || 0;
-    const descHtml = s.desc ? `<div class="service-card-desc">${s.desc}</div>` : '';
-    const tagHtml = (s.tag && s.tag !== 'None') ? `<span class="hl-tag">${s.tag}</span>` : '';
-    const priceTag = `<span class="service-price-pill">${dur > 0 ? dur + ' mins &nbsp;|&nbsp; ' : ''}${price} GHC</span>`;
-    const safeName = grp_escapeJs(name);
+    const descHtml = s.desc ? `<div class="service-card-desc">${th_refEscape(s.desc)}</div>` : '';
+    const tagHtml = (s.tag && s.tag !== 'None') ? `<span class="hl-tag">${th_refEscape(s.tag)}</span>` : '';
+    const priceTag = `<span class="service-price-pill">${th_refEscape(bk_treatmentTerms(s,dept))}</span>`;
+    const safeName = th_refEscape(grp_escapeJs(name));
+    const safeId = th_refEscape(grp_escapeJs(s.id));
 
     if (type === 'counter') {
         const qty = sel.find(x => x.id === s.id)?.qty || 0;
         return `<div class="service-card" style="align-items:center;">
-            <div class="service-card-body" style="pointer-events:none;"><div class="service-card-name">${name} ${tagHtml}</div>${descHtml}${priceTag}</div>
+            <div class="service-card-body" style="pointer-events:none;"><div class="service-card-name">${th_refEscape(name)} ${tagHtml}</div>${descHtml}${priceTag}</div>
             <div class="counter-box">
-                <button type="button" class="counter-btn" onclick="grp_updateCounter('${s.id}',${price},${dur},'${safeName}',-1)">−</button>
-                <input type="number" id="grp_qty_${s.id}" value="${qty}" min="0" readonly style="width:44px;height:36px;text-align:center;padding:4px;font-weight:700;border:1px solid var(--border);border-radius:6px;">
-                <button type="button" class="counter-btn" onclick="grp_updateCounter('${s.id}',${price},${dur},'${safeName}',1)">+</button>
+                <button type="button" class="counter-btn" onclick="grp_updateCounter('${safeId}',${price},${dur},'${safeName}',-1)">−</button>
+                <input type="number" id="grp_qty_${th_refEscape(s.id)}" value="${qty}" min="0" readonly style="width:44px;height:36px;text-align:center;padding:4px;font-weight:700;border:1px solid var(--border);border-radius:6px;">
+                <button type="button" class="counter-btn" onclick="grp_updateCounter('${safeId}',${price},${dur},'${safeName}',1)">+</button>
             </div></div>`;
     }
 
     const groupName = type === 'radio' ? `grp_base_${dept}_${grp_activeMember}` : `grp_cb_${s.id}_${grp_activeMember}`;
     const selected = sel.some(x => x.id === s.id);
     const inputEl = type === 'radio'
-        ? `<input type="radio" name="${groupName}" id="grp_cb_${s.id}" ${selected ? 'checked' : ''} style="width:18px;height:18px;min-width:18px;flex-shrink:0;pointer-events:none;accent-color:var(--gold);margin-top:2px;">`
-        : `<input type="checkbox" id="grp_cb_${s.id}" ${selected ? 'checked' : ''} style="width:18px;height:18px;min-width:18px;flex-shrink:0;pointer-events:none;accent-color:var(--gold);margin-top:2px;">`;
-    return `<div class="service-card ${selected ? 'selected' : ''}" onclick="grp_toggleCard(event,this,'${s.id}','${type}','${groupName}',${price},${dur},'${safeName}')">${inputEl}<div class="service-card-body"><div class="service-card-name">${name} ${tagHtml}</div>${descHtml}${priceTag}</div></div>`;
+        ? `<input type="radio" name="${th_refEscape(groupName)}" id="grp_cb_${th_refEscape(s.id)}" ${selected ? 'checked' : ''} style="width:18px;height:18px;min-width:18px;flex-shrink:0;pointer-events:none;accent-color:var(--gold);margin-top:2px;">`
+        : `<input type="checkbox" id="grp_cb_${th_refEscape(s.id)}" ${selected ? 'checked' : ''} style="width:18px;height:18px;min-width:18px;flex-shrink:0;pointer-events:none;accent-color:var(--gold);margin-top:2px;">`;
+    return `<div class="service-card ${selected ? 'selected' : ''}" onclick="grp_toggleCard(event,this,'${safeId}','${type}','${th_refEscape(grp_escapeJs(groupName))}',${price},${dur},'${safeName}')">${inputEl}<div class="service-card-body"><div class="service-card-name">${th_refEscape(name)} ${tagHtml}</div>${descHtml}${priceTag}</div></div>`;
 }
 
 window.grp_toggleCard = function(event, card, id, type, groupName, price, dur, name) {
@@ -509,6 +510,14 @@ window.grp_toggleCard = function(event, card, id, type, groupName, price, dur, n
         if (input.checked) member.selectedServices.push({ id, type, price, dur, name, qty: 1 });
         else member.selectedServices = member.selectedServices.filter(s => s.id !== id);
     }
+    if(input.checked){
+        const replaces=window.ThurayaMenuHierarchy.replacedSelections(id,window.bk_menuServices || []);
+        member.selectedServices=member.selectedServices.filter(item=>!replaces.includes(item.id));
+        for(const otherId of replaces){
+            const other=document.getElementById('grp_cb_'+otherId);
+            if(other){other.checked=false;other.closest('.service-card')?.classList.remove('selected');}
+        }
+    }
     grp_renderTabs();
     grp_updateProgress();
 };
@@ -522,7 +531,8 @@ window.grp_updateCounter = function(id, price, dur, name, delta) {
         if(next){member.selectedServices=next;grp_renderServiceList();grp_renderTabs();grp_updateProgress();}
         return;
     }
-    const val = Math.max(0, (parseInt(input.value, 10) || 0) + delta);
+    const limit=window.ThurayaMenuHierarchy.quantityLimit((window.bk_menuServices || []).find(row=>row.id===id));
+    const val = Math.max(0, Math.min(limit,(parseInt(input.value, 10) || 0)+delta));
     input.value = val;
     member.selectedServices = member.selectedServices.filter(s => s.id !== id);
     if (val > 0) member.selectedServices.push({ id, type: 'counter', price, dur, name, qty: val });
