@@ -863,6 +863,14 @@ function bk_selectedUnitPrice(selected) {
     return price;
 }
 
+function bk_couponSelection(services) {
+    const api = window.ThurayaTrustedClientBooking;
+    return JSON.stringify([api?.sessionScope?.(), bk_isGuest, bk_getBookForDetails().bookingFor,
+        window.bkPhoneLegacyFromClientData?.(bk_clientProfile || {}) || bk_clientProfile?.phone || '',
+        document.getElementById('bk_techEmail')?.value,
+        services.map(row => [row.id, row.qty ?? row.quantity ?? 1])]);
+}
+
 function bk_priceSelection(services, promo = null) {
     if (services===bk_selectedServices&&bk_menuExperience==='curate')bk_assertCuratedSelection(services,bk_menuServices);
     const policy = bk_requireTaxPolicy();
@@ -877,6 +885,11 @@ function bk_priceSelection(services, promo = null) {
     }));
     let discount = 0;
     if (promo) {
+        if (promo.coupon && (promo.selection !== bk_couponSelection(services) ||
+            ThurayaClientTax.minor(quote.grandTotal) !== promo.originalMinor ||
+            ThurayaClientTax.minor(quote.taxTotal) !== promo.taxMinor)) {
+            throw Error('Booking details changed. Apply the coupon again.');
+        }
         discount = Math.min(quote.grandTotal, promo.type === 'percent'
             ? ThurayaClientTax.percentage(quote.grandTotal, promo.value) : ThurayaClientTax.money(promo.value));
     }
@@ -2825,11 +2838,44 @@ window.bk_togglePromoInput = function() {
 
 window.bk_applyPromo = async function() {
     const btn  = document.getElementById('btnApplyBkPromo');
-    const code = (document.getElementById('bk_promoCode')?.value || '').trim().toUpperCase();
+    const enteredCode = (document.getElementById('bk_promoCode')?.value || '').trim().toUpperCase();
+    const isCoupon = /^THC-[A-F0-9]{24}$/.test(enteredCode);
+    const code = isCoupon ? enteredCode : enteredCode.replace(/[^A-Z0-9]/g, '');
     if (!code) { bk_showPromoStatus('Enter a promo code first.', false); return; }
 
     setBtnLoading(btn, true);
     try {
+        if (isCoupon) {
+            const api = window.ThurayaTrustedClientBooking;
+            const scope = api?.sessionScope?.();
+            const phone = window.bkPhoneLegacyFromClientData?.(bk_clientProfile || {}) || bk_clientProfile?.phone;
+            if (bk_isGuest || !scope || !phone || bk_getBookForDetails().bookingFor !== 'myself') {
+                throw Error('Coupons are available for signed-in clients booking for themselves.');
+            }
+            if (!bk_selectedServices.length) throw Error('Choose your services before applying a coupon.');
+            const selection = bk_couponSelection(bk_selectedServices);
+            const techEmail = document.getElementById('bk_techEmail')?.value;
+            if (!techEmail) throw Error('Choose your technician before applying the coupon.');
+            const review = await api.quote({ channel: 'client', kind: 'individual', guest: false, promoCode: code,
+                contact: { phone, bookingFor: 'myself' },
+                members: [{ techEmail, services: bk_selectedServices.map(row => ({ id: row.id, qty: row.qty ?? 1 })) }] });
+            const snapshot = review?.priceQuote?.coupon?.snapshot;
+            const financial = review?.financials?.[0];
+            if (!snapshot || snapshot.code !== code || !financial || selection !== bk_couponSelection(bk_selectedServices)) {
+                throw Error('Booking details changed. Apply the coupon again.');
+            }
+            const candidate = { code, type: 'fixed', value: snapshot.discountMinor / 100, selection,
+                originalMinor: ThurayaClientTax.minor(financial.grandTotal), taxMinor: ThurayaClientTax.minor(financial.taxTotal),
+                coupon: review.priceQuote.coupon };
+            const local = bk_priceSelection(bk_selectedServices, candidate);
+            if (ThurayaClientTax.minor(local.finalTotal) !== financial.amountDueMinor) throw Error('Pricing changed. Review your booking again.');
+            bk_activePromo = candidate;
+            document.getElementById('bk_promoId').value = '';
+            document.getElementById('bk_promoCodeVal').value = code;
+            populateConfirmScreen();
+            bk_showPromoStatus(`${snapshot.name} applied. ${candidate.value.toFixed(2)} GHS off.`, true);
+            return;
+        }
         const snap = await db.collection('Promos')
             .where('code', '==', code)
             .limit(1)
@@ -3062,6 +3108,10 @@ async function bk_submitTrustedReviewedBooking(request, validateNewBooking){
             }
             const reply=await api.quote({...request,channel:'client'});
             if(scope!==api.sessionScope())throw Error('Booking session changed.');
+            if (/^THC-[A-F0-9]{24}$/.test(request.promoCode || '') &&
+                (!bk_activePromo?.coupon || JSON.stringify(reply?.priceQuote?.coupon) !== JSON.stringify(bk_activePromo.coupon))) {
+                throw Error('Coupon terms changed. Apply the coupon again.');
+            }
             if(!reply?.priceQuote?.menuSourceVersions||reply.financials?.length!==request.members.length||
                reply.financials.some((quote,i)=>quote.amountDueMinor!==request.members[i].dueMinor||quote.bookedDuration!==request.members[i].duration))
                 throw Error('Published price or duration changed. Review the booking again.');

@@ -4,8 +4,8 @@
   "files": [
     {
       "path": "client/app.js",
-      "sha256": "dd2eeb20a733288709f57d91772766d2be088635c738263accf02aba2d45a531",
-      "bytes": 247653
+      "sha256": "5af89544b00d9ecdafa437a3a7d92af1d211fc0deafe059c07c2737def3e76fb",
+      "bytes": 251196
     },
     {
       "path": "client/availability-effective-schedule.js",
@@ -49,8 +49,8 @@
     },
     {
       "path": "client/index.html",
-      "sha256": "358c178ef12fa53d5e3d42fbd9c236f001d2c9877130b8d9462f24ae785fa96f",
-      "bytes": 73373
+      "sha256": "827a0d6b31613a123b01cf10ff7877b0b490ac55d81388a49c160fee39bc8370",
+      "bytes": 73343
     },
     {
       "path": "client/menu-hierarchy.js",
@@ -1073,5 +1073,13 @@
       "bytes": 20503
     }
   ],
-  "runtimeTemplateSha256": "b1de7ed6e53eaa0b9769acfd250f79a76f472ac02bc7aba2b01ba62d4f55326e"
+  "runtimeTemplateSha256": "b1de7ed6e53eaa0b9769acfd250f79a76f472ac02bc7aba2b01ba62d4f55326e",
+  "rc4LocalSuccessor": {
+    "parentCommit": "792096f2ee8ddfa7b4a4b389a891186ebef273f9",
+    "parentTemplateSha256": "5195af5a2d106e0e362335ad9f6831a75454e78d915d5817766d42bd3a142b1f",
+    "acceptedStagingCommit": "ac633fc7ddd42037a7b516e56007623aab85d61a",
+    "frontendDraftReceiptSha256": "551e8eee7b01d10bfa7d797646aa2a24e0f1071b17246b5789f90824cab46833",
+    "retainedBrowserAdmissionSha256": "6025e3cf9f031ff46dca7dedcd6135159aacb9276ed6957c82b7d44bb996f477",
+    "productionDeploymentAuthorized": false
+  }
 }
