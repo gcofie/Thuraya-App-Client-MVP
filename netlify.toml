@@ -1,0 +1,9 @@
+[build]
+  command = "node track-b-ordinary-staging/canonical-staging/unpack-canonical-preview.cjs"
+  publish = "track-b-ordinary-staging/canonical-staging/publish"
+  functions = "track-b-ordinary-staging/ordinary-empty-functions"
+[build.environment]
+  NODE_VERSION = "22"
+
+[context.deploy-preview.environment]
+  SECRETS_SCAN_SMART_DETECTION_OMIT_VALUES = "AIzaSyBTZOVjppINaVyYslRnAkC04EjJyMt40j8,AIzaSyDuQtIiyWmLSOYrjRwuxG7XBWBT4OCsHPc"
