@@ -1,0 +1,6 @@
+[build]
+  command = "node track-b-ordinary-staging/canonical-staging/unpack-canonical-preview.cjs"
+  publish = "track-b-ordinary-staging/canonical-staging/publish"
+  functions = "track-b-ordinary-staging/ordinary-empty-functions"
+[build.environment]
+  NODE_VERSION = "22"
